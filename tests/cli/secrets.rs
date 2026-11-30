@@ -232,6 +232,63 @@ fn a_deleted_secret_is_still_recoverable() {
 }
 
 #[test]
+fn rm_takes_several_names_and_restores_each() {
+    let cli = Cli::new();
+    cli.run(&["add", "home/portal"], Some("a")).unwrap();
+    cli.run(&["add", "licenses/alfred"], Some("b")).unwrap();
+    cli.run(&["add", "wallets/torn"], Some("c")).unwrap();
+    let note = cli.note(
+        &["rm", "home/portal", "licenses/alfred", "wallets/torn"],
+        None,
+    );
+    assert!(note.contains("deleted home/portal"), "{note}");
+    assert!(note.contains("deleted licenses/alfred"), "{note}");
+    assert!(note.contains("deleted wallets/torn"), "{note}");
+    assert_eq!(cli.run(&["ls"], None).unwrap(), "");
+
+    cli.run(&["restore", "home/portal", "--index", "0"], None)
+        .unwrap();
+    cli.run(&["restore", "licenses/alfred", "--index", "0"], None)
+        .unwrap();
+    cli.run(&["restore", "wallets/torn", "--index", "0"], None)
+        .unwrap();
+    assert_eq!(cli.read("home/portal").unwrap(), "a");
+    assert_eq!(cli.read("licenses/alfred").unwrap(), "b");
+    assert_eq!(cli.read("wallets/torn").unwrap(), "c");
+}
+
+#[test]
+fn rm_refuses_the_whole_command_when_a_name_is_missing() {
+    let cli = Cli::new();
+    cli.run(&["add", "home/portal"], Some("a")).unwrap();
+    cli.run(&["add", "licenses/alfred"], Some("b")).unwrap();
+    let err = cli
+        .run(&["rm", "home/portal", "missing/name"], None)
+        .unwrap_err();
+    assert!(err.contains("no secret named missing/name"), "{err}");
+    assert_eq!(cli.read("home/portal").unwrap(), "a");
+    assert_eq!(cli.read("licenses/alfred").unwrap(), "b");
+}
+
+#[test]
+fn rm_refuses_a_namespace() {
+    let cli = Cli::new();
+    cli.run(&["add", "wallets/torn"], Some("a")).unwrap();
+    cli.run(&["add", "wallets/other"], Some("b")).unwrap();
+    let err = cli.run(&["rm", "wallets/"], None).unwrap_err();
+    assert!(err.contains("namespace holding 2"), "{err}");
+    assert!(
+        err.contains("wallets/torn") && err.contains("wallets/other"),
+        "{err}"
+    );
+    assert_eq!(cli.read("wallets/torn").unwrap(), "a");
+    assert_eq!(cli.read("wallets/other").unwrap(), "b");
+
+    let err = cli.run(&["rm", "wallets"], None).unwrap_err();
+    assert!(err.contains("namespace holding 2"), "{err}");
+}
+
+#[test]
 fn a_wrong_passphrase_is_refused() {
     let cli = Cli::new();
     cli.run(&["add", "github/token"], Some("ghp_abc")).unwrap();
