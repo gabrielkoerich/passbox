@@ -793,6 +793,19 @@ fn listing_prompts() {
     not(feature = "mock-enclave"),
     ignore = "needs --features mock-enclave"
 )]
+fn rm_of_several_names_prompts_once() {
+    let bound = Bound::new();
+    bound.run(&["rm", "demo/one", "demo/two"], None).unwrap();
+    assert_eq!(bound.prompts(), ["delete demo/one, demo/two"]);
+    let names = bound.run(&["ls"], None).unwrap();
+    assert!(!names.contains("one") && !names.contains("two"), "{names}");
+}
+
+#[test]
+#[cfg_attr(
+    not(feature = "mock-enclave"),
+    ignore = "needs --features mock-enclave"
+)]
 fn a_grant_prompts_once_and_its_token_reads_without_a_prompt() {
     let bound = Bound::new();
     let token = bound

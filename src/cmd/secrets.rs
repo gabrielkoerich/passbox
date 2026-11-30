@@ -258,14 +258,30 @@ pub(crate) fn list_fields(store: &Store, name: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn rm(store: &Store, name: &str) -> Result<()> {
-    let key = unlock(store, &format!("delete {name}"))?;
-    let (id, _) = store
-        .find(name, &key)?
-        .with_context(|| format!("no secret named {name}"))?;
-    store.delete(&id, &key)?;
+/* One unlock for the list, then every name or none. A namespace is refused so the prompt never
+covers a secret it did not name */
+pub(crate) fn rm(store: &Store, names: &[String]) -> Result<()> {
+    let mut wanted = Vec::new();
+    for name in names {
+        if !wanted.contains(name) {
+            wanted.push(name.clone());
+        }
+    }
+    let key = unlock(store, &format!("delete {}", wanted.join(", ")))?;
+    store::reject_namespaces(&wanted, &store.names(&key)?)?;
+
+    let mut ids = Vec::new();
+    for name in &wanted {
+        let (id, _) = store
+            .find(name, &key)?
+            .with_context(|| format!("no secret named {name}"))?;
+        ids.push(id);
+    }
+    for (name, id) in wanted.iter().zip(&ids) {
+        store.delete(id, &key)?;
+        eprintln!("deleted {name}, recoverable with `passbox restore {name}`");
+    }
     store.prune_tombs(&key)?;
-    eprintln!("deleted {name}, recoverable with `passbox restore {name}`");
     offer_ssh_keys(store, &key);
     Ok(())
 }

@@ -127,8 +127,12 @@ enum Command {
     Ls,
     /// List the field names of one secret, never a value, for a picker that copies one field
     Fields { name: String },
-    /// Delete a secret, leaving a tombstone so the delete survives a sync
-    Rm { name: String },
+    /// Delete named secrets, leaving a tombstone so each delete survives a sync
+    Rm {
+        /// Secret names, such as `home/portal licenses/alfred`. A namespace is refused
+        #[arg(required = true)]
+        names: Vec<String>,
+    },
     /// List or restore earlier versions of a secret
     Restore {
         name: String,
@@ -375,7 +379,9 @@ fn run() -> Result<()> {
         }
         Command::Ls => ls(&store),
         Command::Fields { name } => list_fields(&store, &name),
-        Command::Rm { name } => rm(&store, &name).inspect(|()| written(&store, "remove a secret")),
+        Command::Rm { names } => {
+            rm(&store, &names).inspect(|()| written(&store, "remove a secret"))
+        }
         Command::Restore { name, index } => restore(&store, &name, index)
             .inspect(|()| written(&store, "restore an earlier version")),
         #[cfg(feature = "host")]

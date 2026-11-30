@@ -49,7 +49,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "host")]
 use std::collections::HashMap;
 #[cfg(feature = "host")]
-use tokens::{TokenGrant, Tokens, new_token, reject_namespaces, token_value};
+use tokens::{TokenGrant, Tokens, new_token, token_value};
 #[cfg(feature = "host")]
 use windows::{SshWindow, SshWindowKey, Window, WindowKey};
 
@@ -379,7 +379,7 @@ impl Broker {
 
         // A key still warm from an earlier read refuses a namespace without spending a prompt
         if let Some(key) = self.cached_key().cloned() {
-            reject_namespaces(&request.names, &self.store.names(&key)?)?;
+            store::reject_namespaces(&request.names, &self.store.names(&key)?)?;
         }
 
         let reason = format!(
@@ -393,7 +393,7 @@ impl Broker {
         let key = self.key.clone().expect("just unlocked");
 
         let all = self.store.names(&key)?;
-        reject_namespaces(&request.names, &all)?;
+        store::reject_namespaces(&request.names, &all)?;
         let mut wanted = request.names.clone();
         wanted.sort();
         wanted.dedup();

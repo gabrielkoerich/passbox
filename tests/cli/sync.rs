@@ -462,6 +462,42 @@ fn a_write_commits_and_mirrors_without_copying_the_repo() {
     assert_eq!(tombs, 1, "a delete should reach the mirror as a tombstone");
 }
 
+#[test]
+fn a_batch_rm_commits_and_mirrors_once() {
+    let cli = Cli::new();
+    let remote = tempfile::tempdir().unwrap();
+
+    cli.run(&["git", "init"], None).expect("git init");
+    std::fs::write(
+        cli.dir.path().join("remote"),
+        remote.path().to_string_lossy().as_bytes(),
+    )
+    .expect("choose a remote");
+
+    cli.run(&["add", "one/secret"], Some("a")).unwrap();
+    cli.run(&["add", "two/secret"], Some("b")).unwrap();
+    cli.run(&["add", "three/secret"], Some("c")).unwrap();
+
+    let commits = |cli: &Cli| {
+        let out = Command::new("git")
+            .args(["-C", &cli.dir.path().to_string_lossy(), "log", "--oneline"])
+            .output()
+            .expect("git log");
+        String::from_utf8_lossy(&out.stdout).lines().count()
+    };
+    let before = commits(&cli);
+    cli.run(&["rm", "one/secret", "two/secret", "three/secret"], None)
+        .unwrap();
+    assert_eq!(commits(&cli), before + 1, "the batch should commit once");
+
+    let tombs = std::fs::read_dir(remote.path().join("store"))
+        .unwrap()
+        .filter_map(std::result::Result::ok)
+        .filter(|e| e.path().extension().is_some_and(|x| x == "tomb"))
+        .count();
+    assert_eq!(tombs, 3, "the batch should reach the mirror as one copy");
+}
+
 /// Writing in a loop should be able to opt out of the copy
 #[test]
 fn autosync_can_be_turned_off() {

@@ -4,32 +4,11 @@ use super::Request;
 use super::Shared;
 use super::audit::{Entry, append_audit_to};
 use crate::store::{self, Secret, Store};
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use std::collections::{HashMap, HashSet};
 
 // A child mints with no prompt, so a holder could otherwise fill the broker's memory with them
 const MAX_CHILDREN: usize = 64;
-
-/* Exact names only. A token is worth minting because it is narrower than the store key, and a
-namespace is not: it hands over everything under it now, and a caller that asks for one has not
-said what it actually reads. The refusal lists them so naming them is a copy, not a chore. */
-pub(super) fn reject_namespaces(asked: &[String], known: &[String]) -> Result<()> {
-    for pattern in asked {
-        if known.iter().any(|n| n == pattern) {
-            continue;
-        }
-        let under = store::select(known, Some(pattern));
-        if under.is_empty() {
-            bail!("no secret named {pattern}");
-        }
-        bail!(
-            "{pattern} is a namespace holding {} secrets, ask for the ones this needs:\n  {}",
-            under.len(),
-            under.join("\n  ")
-        );
-    }
-    Ok(())
-}
 
 /* Split out so the scoping rules can be tested without a store, a socket or a finger:
 an unknown token opens nothing, a known one opens only what it was granted, and neither
@@ -219,7 +198,7 @@ mod tests {
             .copied()
             .map(String::from)
             .collect();
-        let err = reject_namespaces(&["acme".to_string()], &known)
+        let err = store::reject_namespaces(&["acme".to_string()], &known)
             .unwrap_err()
             .to_string();
         assert!(err.contains("namespace holding 2"), "{err}");
@@ -236,9 +215,9 @@ mod tests {
             .copied()
             .map(String::from)
             .collect();
-        assert!(reject_namespaces(&["acme/pk".to_string()], &known).is_ok());
+        assert!(store::reject_namespaces(&["acme/pk".to_string()], &known).is_ok());
         assert!(
-            reject_namespaces(
+            store::reject_namespaces(
                 &["acme/pk".to_string(), "personal/github".to_string()],
                 &known
             )
@@ -250,11 +229,11 @@ mod tests {
     #[test]
     fn a_name_that_is_not_there_is_refused() {
         let known = vec!["token".to_string(), "other".to_string()];
-        let err = reject_namespaces(&["nope".to_string()], &known)
+        let err = store::reject_namespaces(&["nope".to_string()], &known)
             .unwrap_err()
             .to_string();
         assert!(err.contains("no secret named nope"), "{err}");
-        assert!(reject_namespaces(&["token".to_string()], &known).is_ok());
+        assert!(store::reject_namespaces(&["token".to_string()], &known).is_ok());
     }
 
     #[test]

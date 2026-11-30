@@ -120,7 +120,6 @@ pub(crate) fn now() -> u64 {
 
 /* A name, or everything under a namespace. The trailing slash is what stops `acme` dragging
 in `acmecorp`. Lives here rather than in `import` because the client build has no `import`. */
-#[cfg(feature = "host")]
 pub(crate) fn select(all: &[String], prefix: Option<&str>) -> Vec<String> {
     let Some(prefix) = prefix else {
         return all.to_vec();
@@ -130,6 +129,26 @@ pub(crate) fn select(all: &[String], prefix: Option<&str>) -> Vec<String> {
         .filter(|name| *name == prefix || name.starts_with(&namespace))
         .cloned()
         .collect()
+}
+
+/* Exact names only. A namespace would cover secrets the prompt never listed, and the refusal
+lists them so naming them is a copy */
+pub(crate) fn reject_namespaces(asked: &[String], known: &[String]) -> Result<()> {
+    for pattern in asked {
+        if known.iter().any(|n| n == pattern) {
+            continue;
+        }
+        let under = select(known, Some(pattern));
+        if under.is_empty() {
+            bail!("no secret named {pattern}");
+        }
+        bail!(
+            "{pattern} is a namespace holding {} secrets, ask for the ones this needs:\n  {}",
+            under.len(),
+            under.join("\n  ")
+        );
+    }
+    Ok(())
 }
 
 pub(crate) fn new_id() -> String {
