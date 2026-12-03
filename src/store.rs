@@ -796,12 +796,20 @@ impl Store {
             fs::remove_file(self.rekey_checking_path())?;
             return Err(e);
         }
-        // `ready` lists what the swap must find, so a staged store that lost a folder is not swapped in
+        // `ready` lists what the swap must find and whether each replaces something, so a staged
+        // store that lost a folder is not swapped in and a swap's progress is read from the folders
         let mut ready = now().to_string();
         for name in swapped_names() {
             if staged.dir.join(&name).exists() {
+                let replaces = if self.dir.join(&name).exists() {
+                    "old"
+                } else {
+                    "new"
+                };
                 ready.push('\n');
                 ready.push_str(&name);
+                ready.push(' ');
+                ready.push_str(replaces);
             }
         }
         write_private(&self.rekey_ready_path(), ready.as_bytes())?;
@@ -907,10 +915,11 @@ impl Store {
         same_key(&key_from_bytes(&plain)?, key)
     }
 
-    /* The swap. Each step is a rename, and `rekey/done` names the ones that are complete, so a second
-    run skips them. A folder `ready` lists that is neither done nor staged means the staged store
-    was damaged: with nothing moved yet the rekey is dropped, otherwise it stops and says where the
-    old store is, since swapping the rest in would leave secrets under one key and wraps for another */
+    /* The swap. Each step is a rename, and where a folder stands is read from the three places it can
+    be: staged, live and kept. So a run cut off between any two renames is finished by the next. A
+    listed folder that is in none of the places a swap leaves it means the staged store was damaged:
+    with nothing moved yet the rekey is dropped, otherwise it stops and says where the old store is,
+    since swapping the rest in would leave secrets under one key and wraps for another */
     #[cfg(feature = "host")]
     pub(crate) fn finish_rekey(&self) -> Result<PathBuf> {
         let ready = fs::read_to_string(self.rekey_ready_path()).context("no rekey to finish")?;
@@ -919,21 +928,38 @@ impl Store {
             .dir
             .join("classic")
             .join(lines.next().unwrap_or_default());
-        let listed: Vec<String> = lines.map(str::to_string).collect();
+        // Each folder, and whether the store had one before, which `ready` says as `old` or `new`
+        let listed: Vec<(String, bool)> = lines
+            .map(|line| match line.rsplit_once(' ') {
+                Some((name, "new")) => (name.to_string(), false),
+                Some((name, "old")) => (name.to_string(), true),
+                _ => (line.to_string(), true),
+            })
+            .collect();
         private_dir(&kept)?;
         let host = hostname();
         let staged = self.rekey_dir();
-        let done = fs::read_to_string(staged.join("done")).unwrap_or_default();
-        let is_done = |name: &String| done.lines().any(|line| line == name);
 
+        let moved_in = |name: &String| !staged.join(name).exists() && self.dir.join(name).exists();
+        // The old one left for `classic/`, or the new one arrived where there was none
+        let begun = |(name, had_old): &(String, bool)| {
+            if *had_old {
+                kept.join(name).exists()
+            } else {
+                moved_in(name)
+            }
+        };
+        let lost = |(name, had_old): &(String, bool)| {
+            let swapped = moved_in(name) && (!*had_old || kept.join(name).exists());
+            !staged.join(name).exists() && !swapped
+        };
         let missing: Vec<&str> = listed
             .iter()
-            .filter(|name| !is_done(name) && !staged.join(name).exists())
-            .map(String::as_str)
+            .filter(|entry| lost(entry))
+            .map(|(name, _)| name.as_str())
             .collect();
         if !missing.is_empty() {
-            let moved = listed.iter().any(|name| kept.join(name).exists());
-            if done.trim().is_empty() && !moved {
+            if !listed.iter().any(begun) {
                 fs::remove_dir_all(&staged)?;
                 let _ = fs::remove_dir(&kept);
                 bail!(
@@ -950,14 +976,15 @@ impl Store {
         }
 
         // A `ready` with no list is from before it carried one, and is taken as whatever is staged
-        let names = if listed.is_empty() {
+        let names: Vec<String> = if listed.is_empty() {
             swapped_names().to_vec()
         } else {
-            listed
+            listed.into_iter().map(|(name, _)| name).collect()
         };
         for name in &names {
             let (live, new) = (self.dir.join(name), staged.join(name));
-            if is_done(name) || !new.exists() {
+            // Already moved in by a run that was cut off, or never staged
+            if !new.exists() {
                 continue;
             }
             if live.exists() {
@@ -970,12 +997,6 @@ impl Store {
                 fs::rename(&live, to)?;
             }
             fs::rename(&new, &live)?;
-            let mut log = fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(staged.join("done"))?;
-            std::io::Write::write_all(&mut log, format!("{name}\n").as_bytes())?;
-            log.sync_all()?;
             for dir in [&self.dir, &kept, &staged] {
                 fs::File::open(dir)?.sync_all()?;
             }
@@ -2629,7 +2650,7 @@ mod tests {
 
         // Nothing moved yet: the rekey is dropped and the store is as it was
         store.begin_rekey(&old, &new).unwrap();
-        write_private(&store.rekey_ready_path(), b"7\nstore\nwraps").unwrap();
+        write_private(&store.rekey_ready_path(), b"7\nstore old\nwraps old").unwrap();
         fs::remove_dir_all(store.rekey_dir().join("store")).unwrap();
         let dropped = store.finish_rekey().unwrap_err().to_string();
         assert!(dropped.contains("nothing was changed"), "{dropped}");
@@ -2638,7 +2659,7 @@ mod tests {
 
         // The swap had begun: nothing more moves, and the new wraps never meet the old secrets
         store.begin_rekey(&old, &new).unwrap();
-        write_private(&store.rekey_ready_path(), b"8\nstore\nwraps").unwrap();
+        write_private(&store.rekey_ready_path(), b"8\nstore old\nwraps old").unwrap();
         fs::create_dir_all(store.dir.join("classic/8")).unwrap();
         fs::rename(store.wraps_dir(), store.dir.join("classic/8/wraps")).unwrap();
         fs::remove_dir_all(store.rekey_dir().join("store")).unwrap();
@@ -2668,5 +2689,49 @@ mod tests {
         write_private(&store.rekey_ready_path(), b"7").unwrap();
         store.abandon_unready_rekey().unwrap();
         assert!(store.rekey_pending());
+    }
+
+    /// A crash right after a folder's two renames leaves nothing staged for it, which is a finished
+    /// swap and must not read as a lost folder
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_swap_cut_off_after_any_rename_is_finished_by_the_next_run() {
+        // How many of the renames ran before the crash, over `store`, `wraps` and a new `wraps-local`
+        for cut in 0..=5 {
+            let (_tmp, store, old) = store();
+            let id = new_id();
+            store.put(&id, &secret("a/b", "v"), &old).unwrap();
+            let new = StoreKey::generate_hybrid();
+            store.begin_rekey(&old, &new).unwrap();
+            fs::create_dir_all(store.rekey_dir().join("wraps-local")).unwrap();
+            fs::write(store.rekey_dir().join("wraps-local/se-mac.json"), "{}").unwrap();
+            let ready = b"9\nstore old\nwraps old\nwraps-local new";
+            write_private(&store.rekey_ready_path(), ready).unwrap();
+            let kept = store.dir.join("classic/9");
+            fs::create_dir_all(&kept).unwrap();
+
+            let (live, staged) = (store.dir.clone(), store.rekey_dir());
+            let renames = [
+                (live.join("store"), kept.join("store")),
+                (staged.join("store"), live.join("store")),
+                (live.join("wraps"), kept.join("wraps")),
+                (staged.join("wraps"), live.join("wraps")),
+                (staged.join("wraps-local"), live.join("wraps-local")),
+            ];
+            for (from, to) in renames.iter().take(cut) {
+                fs::rename(from, to).unwrap();
+            }
+
+            store
+                .finish_rekey()
+                .unwrap_or_else(|e| panic!("cut {cut}: {e:#}"));
+            assert!(!store.rekey_pending(), "cut {cut}");
+            assert_eq!(store.load(&id, &new).unwrap().value, "v", "cut {cut}");
+            assert!(live.join("wraps-local/se-mac.json").exists(), "cut {cut}");
+            let before = Store { dir: kept };
+            let pass = SecretString::from("hunter2".to_string());
+            let opened = before.unlock_with_passphrase(pass).unwrap();
+            assert_eq!(before.load(&id, &opened).unwrap().value, "v", "cut {cut}");
+        }
     }
 }

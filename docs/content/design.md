@@ -66,7 +66,7 @@ Rejected: moving every store to it on upgrade. It changes how a copy is opened, 
 
 **One rekey at a time.** `rekey` holds a lock on `rekey.lock` for its whole run. Rejected: no lock, since the message a refused command prints names `passbox rekey`, and a second one would run the swap or clear `rekey/` under the first.
 
-**`ready` lists what the swap must find, and `rekey/done` what it has moved.** A folder that is listed, not done and not staged means the staged store was damaged. With nothing moved the rekey is dropped. Otherwise it stops and names `classic/<time>/`, since swapping the rest in would leave secrets under one key and wraps for the other. Cost: that last state needs a person to move folders back.
+**`ready` lists what the swap must find, and whether each folder replaces one.** Where a folder's swap stands is read from where the folder is: staged, live or kept. Rejected: a progress file written after each rename, which a crash between the rename and the write left one step behind, so the next run took a finished folder for a lost one. A listed folder that is in none of the places a swap leaves it means the staged store was damaged. With nothing moved the rekey is dropped. Otherwise it stops and names `classic/<time>/`, since swapping the rest in would leave secrets under one key and wraps for the other. Cost: that last state needs a person to move folders back.
 
 **A key from before the rekey writes nothing.** `put` and `delete` compare the key they are given with the pin. Rejected: trusting the caller, which let a command that unlocked first and wrote later store a value only the old key opens.
 
