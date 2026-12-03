@@ -3,8 +3,10 @@
 #[cfg(feature = "host")]
 use super::Broker;
 use crate::crypto;
+#[cfg(feature = "host")]
+use crate::crypto::StoreKey;
+use crate::crypto::StoreRecipient;
 use crate::store::{self, Store};
-use age::x25519;
 use anyhow::Result;
 use serde::Serialize;
 use std::io::Write;
@@ -55,11 +57,7 @@ pub(crate) fn append_audit(
     )
 }
 
-pub(super) fn append_audit_to(
-    store: &Store,
-    to: &x25519::Recipient,
-    entry: &Entry<'_>,
-) -> Result<()> {
+pub(super) fn append_audit_to(store: &Store, to: &StoreRecipient, entry: &Entry<'_>) -> Result<()> {
     let record = AuditRecord {
         at: store::now(),
         entry,
@@ -102,7 +100,7 @@ impl Broker {
 
     pub(super) fn audit(
         &self,
-        key: &x25519::Identity,
+        key: &StoreKey,
         agent: &str,
         secret: &str,
         decision: &str,
@@ -113,7 +111,7 @@ impl Broker {
 
     pub(super) fn audit_to(
         &self,
-        to: &x25519::Recipient,
+        to: &StoreRecipient,
         agent: &str,
         secret: &str,
         decision: &str,
@@ -156,7 +154,7 @@ mod tests {
         let store = Store {
             dir: tmp.path().to_path_buf(),
         };
-        let key = x25519::Identity::generate();
+        let key = StoreKey::generate();
         let to = key.to_public();
         append_audit_to(
             &store,

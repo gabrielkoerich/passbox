@@ -8,9 +8,9 @@ pub(crate) use onepassword::OnePassword;
 pub(crate) use pass::Pass;
 
 use crate::broker::{ssh, sshkey};
+use crate::crypto::StoreKey;
 use crate::store::{Secret, Store, new_id, now};
 use crate::unlock;
-use age::x25519;
 use anyhow::{Context, Result};
 use std::collections::{HashMap, HashSet};
 
@@ -151,7 +151,7 @@ fn copy<S: Source>(
     source: &S,
     entries: Vec<Entry<S::Handle>>,
     mode: Mode,
-    key: Option<&x25519::Identity>,
+    key: Option<&StoreKey>,
 ) -> Result<Vec<Line>> {
     let taken: HashSet<String> = match key {
         Some(key) => store.names(key)?.into_iter().collect(),

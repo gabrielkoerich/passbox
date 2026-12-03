@@ -28,7 +28,7 @@ Cost: listing names decrypts every file. At a few hundred secrets that is millis
 
 ## One store key, several wraps
 
-One age x25519 key encrypts every secret. It is never written unwrapped. Three kinds of wrap open it: one Secure Enclave key per machine, a YubiKey, and a recovery passphrase. The last two exist only once sync is on. A fourth is optional and stays on the Mac that made it: the same key under an enrolled iPhone's Secure Enclave, see [A phone as a second approver](#a-phone-as-a-second-approver).
+One age key encrypts every secret, X25519 unless the owner asked for [the post-quantum hybrid](#a-post-quantum-store-key-is-opt-in). It is never written unwrapped. Three kinds of wrap open it: one Secure Enclave key per machine, a YubiKey, and a recovery passphrase. The last two exist only once sync is on. A fourth is optional and stays on the Mac that made it: the same key under an enrolled iPhone's Secure Enclave, see [A phone as a second approver](#a-phone-as-a-second-approver).
 
 ## Sync is off, and the passphrase comes with it
 
@@ -49,6 +49,32 @@ Rejected: the age plugin protocol. With wraps the Enclave key never appears as a
 Cost: one key opens everything, so the Touch ID prompt is the gate on a read, not the key. Cost: adding a Mac needs the YubiKey or the recovery passphrase once.
 
 The public key sits in the clear at `wraps/recipient`. Writing a secret therefore needs no unlock and raises no prompt. Reading is what costs a prompt.
+
+## A post-quantum store key is opt-in
+
+`init --post-quantum` and `rekey` give a store age's hybrid key, ML-KEM-768 with X25519. A file under it opens only if both are broken.
+
+Rejected: making it the default. The `age` release that carries it was two days old when this was written, and a hybrid secret file is about 1.4 KB larger.
+
+Rejected: moving every store to it on upgrade. It changes how a copy is opened, and that is the owner's choice.
+
+**Both kinds stay.** `StoreKey` holds either, and the key's own text says which. A classic store is still made, opened and written, and `crypto::key` is the one module that allows what `age` deprecates.
+
+**A rekey stages, checks and swaps.** It writes the whole store under the new key in `rekey/`, opens every staged file with the new key, compares it with the live one, then swaps by rename. The store it replaced goes to `classic/<time>/`. Rejected: writing in place, as the first seal does. A run cut off there leaves files under two keys and wraps for one. Cost: the store is on disk twice until the owner trashes `classic/`.
+
+**A swap that was cut off is finished by running `rekey` again.** `rekey/ready` marks a staged store that passed its check, and while it exists the store refuses to open. Rejected: finishing it on the next unlock, which would move the store in the middle of a read.
+
+**P-256 wraps leave the copy.** The Enclave wrap and the YubiKey wrap each sit beside the public key that opens them. In a copy of a hybrid store they would be the weak way in, so a hybrid store keeps them in `wraps-local/`, which never syncs, and a directory sync removes the ones a copy still holds. Rejected: syncing them as a classic store does, which leaves a copy no stronger than P-256. Cost: a copy opens with the passphrase only, and a passphrase can be ground.
+
+**The old key's approvals go with it.** Project grants, plugin windows and SSH windows are signed under the store key, and the phone's wrap holds it. A rekey sets them aside and each is asked for again. Rejected: signing them again under the new key, which carries an approval across without asking.
+
+**The broker drops a key the store no longer names.** It compares its cached key with the recipient before each use, so a rekey needs no restart.
+
+Cost: on the Mac itself the store key still sits under a P-256 Enclave wrap. macOS 26 has ML-KEM keys in the Secure Enclave, and a wrap that uses one is not built.
+
+Cost: a store bound to a second Mac is refused. The other Mac pins the old key and would refuse the new one as a planted wrap.
+
+Cost: a copy made before the rekey opens with the old key for as long as it exists.
 
 ## The prompt
 

@@ -24,7 +24,7 @@ mod yubikey;
 pub(crate) use cmd::exec::run_child;
 pub(crate) use credentials::{held_token, without_credentials};
 
-use age::x25519;
+use crate::crypto::StoreKey;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use cmd::exec::exec;
@@ -39,9 +39,9 @@ use cmd::secrets::audit;
 use cmd::secrets::{
     Existing, Input, Notes, add, copy, get, get_encrypted, grant, list_fields, ls, restore, rm,
 };
-use cmd::setup::init;
 #[cfg(feature = "host")]
-use cmd::setup::{enable_sync, machine_add, run_sync, yubikey_add};
+use cmd::setup::{enable_sync, machine_add, rekey, run_sync, yubikey_add};
+use cmd::setup::{init, init_post_quantum};
 use cmd::{mcp, skill};
 use credentials::{held_passphrase, take_credentials, take_stdin_token};
 use secrecy::SecretString;
@@ -88,7 +88,14 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Create the store, bound to this Mac's Secure Enclave and nothing else
-    Init,
+    Init {
+        /// Use a post-quantum store key, ML-KEM-768 with X25519, at the cost of larger files
+        #[arg(long)]
+        post_quantum: bool,
+    },
+    #[cfg(feature = "host")]
+    /// Replace the store key with a post-quantum one and write every secret again under it
+    Rekey,
     /// Add a secret, reading the value from stdin or a prompt. An existing name is refused
     Add(AddArgs),
     /// Print a secret
@@ -352,7 +359,10 @@ fn run() -> Result<()> {
     set_aside_git_files(&store)?;
 
     match cli.command {
-        Command::Init => init(&store),
+        Command::Init { post_quantum: true } => init_post_quantum(&store),
+        Command::Init { .. } => init(&store),
+        #[cfg(feature = "host")]
+        Command::Rekey => rekey(&store),
         Command::Add(args) => add(&store, &args.name, args.input(), args.existing())
             .inspect(|()| written(&store, "add a secret")),
         Command::Get {
@@ -501,7 +511,7 @@ fn headless() -> bool {
     held_passphrase().is_some()
 }
 
-fn unlock(store: &Store, reason: &str) -> Result<x25519::Identity> {
+fn unlock(store: &Store, reason: &str) -> Result<StoreKey> {
     #[cfg(feature = "host")]
     if !headless() && store.has_se_wrap() {
         return store.unlock_with_se(reason);

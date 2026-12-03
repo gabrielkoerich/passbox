@@ -472,7 +472,7 @@ impl Broker {
 mod tests {
     use super::*;
     use crate::broker::tokens::TokenGrant;
-    use age::x25519;
+    use crate::crypto::StoreKey;
     use std::cell::Cell;
     use std::collections::HashMap;
 
@@ -555,7 +555,7 @@ mod tests {
             Tokens::default(),
             PhoneState::default(),
         );
-        broker.key = Some(Box::new(x25519::Identity::generate()));
+        broker.key = Some(Box::new(StoreKey::generate()));
         broker.tokens.lock().unwrap().insert(
             "t".into(),
             TokenGrant {

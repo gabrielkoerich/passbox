@@ -34,11 +34,11 @@ pub(crate) use phone::{ENROLL_SECS, PhoneWrap, SUBJECT as PHONE_SUBJECT, Timing}
 pub(crate) use server::serve;
 
 #[cfg(feature = "host")]
+use crate::crypto::StoreKey;
+#[cfg(feature = "host")]
 use crate::project::{self, Grant, MAX_GRANT_SECS};
 #[cfg(feature = "host")]
 use crate::store::{self, Secret, Store};
-#[cfg(feature = "host")]
-use age::x25519;
 #[cfg(feature = "host")]
 use anyhow::{Result, bail};
 #[cfg(feature = "host")]
@@ -184,7 +184,7 @@ impl Answer {
 struct Broker {
     store: Store,
     // Boxed, so dropping it frees a block the wiping allocator clears, where `take` would leave a copy
-    key: Option<Box<x25519::Identity>>,
+    key: Option<Box<StoreKey>>,
     tokens: Tokens,
     /// The request an enrolled phone can see, shared so the phone reaches it past this lock
     phones: PhoneState,
@@ -218,8 +218,13 @@ impl Broker {
     }
 
     /// A cached key past its life is the same as no key
-    fn cached_key(&mut self) -> Option<&x25519::Identity> {
-        if store::now().saturating_sub(self.key_at) >= KEY_TTL_SECS {
+    fn cached_key(&mut self) -> Option<&StoreKey> {
+        // A rekey replaces the store key under a running broker, and the old one opens nothing
+        let replaced = self
+            .key
+            .as_deref()
+            .is_some_and(|key| self.store.recipient().is_ok_and(|to| to != key.to_public()));
+        if replaced || store::now().saturating_sub(self.key_at) >= KEY_TTL_SECS {
             self.key = None;
         }
         self.key.as_deref()

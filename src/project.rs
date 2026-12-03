@@ -6,8 +6,8 @@ Grants are machine local and never sync. A grant that travelled would let a mach
 touched inherit approvals you gave on this one. */
 
 use crate::crypto;
+use crate::crypto::StoreKey;
 use crate::store::{self, Store};
-use age::x25519;
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -89,11 +89,11 @@ pub(crate) fn path(store: &Store) -> PathBuf {
     store.dir.join(format!("grants-{}.age", store::hostname()))
 }
 
-pub(crate) fn load(store: &Store, key: &x25519::Identity) -> Vec<Grant> {
+pub(crate) fn load(store: &Store, key: &StoreKey) -> Vec<Grant> {
     let Ok(raw) = std::fs::read(path(store)) else {
         return Vec::new();
     };
-    let Ok(plain) = crypto::decrypt(&raw, &[Box::new(key.clone())]) else {
+    let Ok(plain) = crypto::decrypt(&raw, &[key.identity()]) else {
         return Vec::new();
     };
     let grants: Vec<Grant> = serde_json::from_slice(&plain).unwrap_or_default();
@@ -107,7 +107,7 @@ pub(crate) fn load(store: &Store, key: &x25519::Identity) -> Vec<Grant> {
 pub(crate) fn save(store: &Store, grants: &[Grant]) -> Result<()> {
     let recipient = store.recipient()?;
     let json = serde_json::to_vec(grants)?;
-    let sealed = crypto::encrypt(&json, &[Box::new(recipient)])?;
+    let sealed = crypto::encrypt(&json, &[recipient.boxed()])?;
     store::write_private(&path(store), &sealed)
 }
 
@@ -145,7 +145,7 @@ pub(crate) struct Approval {
 }
 
 /// The domain keeps a record for one section from passing as a record for the other
-fn mac(key: &x25519::Identity, domain: &str, hash: &str) -> String {
+fn mac(key: &StoreKey, domain: &str, hash: &str) -> String {
     use age::secrecy::ExposeSecret;
     let mut digest = Sha256::new();
     digest.update(format!("passbox {domain} windows\n").as_bytes());
@@ -162,7 +162,7 @@ pub(crate) fn approved_at(path: &std::path::Path) -> Option<Approval> {
 pub(crate) fn approve_at(
     path: &std::path::Path,
     domain: &str,
-    key: &x25519::Identity,
+    key: &StoreKey,
     hash: &str,
 ) -> Result<()> {
     let record = Approval {
@@ -173,11 +173,11 @@ pub(crate) fn approve_at(
 }
 
 impl Approval {
-    pub(crate) fn verify(&self, key: &x25519::Identity) -> bool {
+    pub(crate) fn verify(&self, key: &StoreKey) -> bool {
         self.verify_for("plugin", key)
     }
 
-    pub(crate) fn verify_for(&self, domain: &str, key: &x25519::Identity) -> bool {
+    pub(crate) fn verify_for(&self, domain: &str, key: &StoreKey) -> bool {
         self.mac == mac(key, domain, &self.hash)
     }
 }
@@ -190,12 +190,12 @@ mod tests {
     fn an_approval_record_verifies_only_under_the_key_that_made_it() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("windows.json");
-        let key = x25519::Identity::generate();
+        let key = StoreKey::generate();
         approve_at(&path, "plugin", &key, "h1").unwrap();
         let record = approved_at(&path).unwrap();
         assert_eq!(record.hash, "h1");
         assert!(record.verify(&key));
-        assert!(!record.verify(&x25519::Identity::generate()));
+        assert!(!record.verify(&StoreKey::generate()));
         let forged = Approval {
             hash: "h2".into(),
             mac: record.mac,

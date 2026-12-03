@@ -604,6 +604,7 @@ fn only_the_enrolled_phone_sees_or_answers_a_request() {
 }
 
 /// A store key that is not this store's, in the form a wrap holds one
+#[expect(deprecated, reason = "a classic key, as the store in these tests has")]
 fn age_key() -> String {
     let key = Identity::generate().to_string();
     secrecy::ExposeSecret::expose_secret(&key).to_string()

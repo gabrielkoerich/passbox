@@ -2,9 +2,9 @@
 
 use super::audit::{Entry, append_audit_to};
 use super::{Broker, Origin, Request, Shared, UNNAMED, clock};
+use crate::crypto::StoreKey;
 use crate::store::{self, Store, write_private};
 use crate::{project, se, sync};
-use age::x25519;
 use anyhow::{Context, Result, anyhow, bail};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
@@ -177,8 +177,8 @@ impl Timing {
 
 /// What ends a wait: the Mac's own prompt, or the phone
 enum Event {
-    Mac(Result<x25519::Identity>),
-    Phone(Result<x25519::Identity>),
+    Mac(Result<StoreKey>),
+    Phone(Result<StoreKey>),
 }
 
 /// The one request a phone can see. A prompt holds the broker's lock, so there is never a second
@@ -532,7 +532,7 @@ fn wait(
     (answers, sender): (&Receiver<Event>, Sender<Event>),
     timing: Timing,
     asked_after: Option<Duration>,
-) -> Result<(x25519::Identity, Option<String>)> {
+) -> Result<(StoreKey, Option<String>)> {
     let mut sender = Some(sender);
     let mut ask = |phones: &Phones| {
         if let Some(sender) = sender.take() {
@@ -585,7 +585,7 @@ pub(super) fn unlock(
     store: &Store,
     phones: &Phones,
     reason: &str,
-) -> Result<(x25519::Identity, Option<String>)> {
+) -> Result<(StoreKey, Option<String>)> {
     let Some(phone) = PhoneWrap::approver(store) else {
         return Ok((store.unlock_with_se(reason)?, None));
     };
@@ -726,12 +726,7 @@ impl Broker {
     }
 
     /// The line that says a prompt was answered on the phone, ahead of whatever it released
-    pub(super) fn approved_on_phone(
-        &self,
-        key: &x25519::Identity,
-        node: &str,
-        reason: &str,
-    ) -> Result<()> {
+    pub(super) fn approved_on_phone(&self, key: &StoreKey, node: &str, reason: &str) -> Result<()> {
         append_audit_to(
             &self.store,
             &key.to_public(),

@@ -1,6 +1,6 @@
 //! Copies the store to and from a directory. No shared mutable file, so there is nothing to merge.
 
-use crate::store::{MACHINE_LOCAL, Store, machine_local, write_private};
+use crate::store::{MACHINE_LOCAL, Store, machine_local, path_matches, write_private};
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
 use std::fs;
@@ -331,6 +331,9 @@ pub(crate) fn sync(store: &Store, remote: &Path) -> Result<Report> {
         );
     }
     check_destination(store, remote)?;
+    if store.is_hybrid() {
+        drop_classic_wraps(remote);
+    }
 
     let mut here = BTreeMap::new();
     let mut there = BTreeMap::new();
@@ -396,6 +399,25 @@ pub(crate) fn sync(store: &Store, remote: &Path) -> Result<Report> {
     Ok(report)
 }
 
+/// A post-quantum store keeps the wraps a P-256 key opens off every copy, so the ones a copy holds
+/// from before the rekey go, instead of coming back on the next pull
+fn drop_classic_wraps(remote: &Path) {
+    let Ok(dir) = fs::read_dir(remote.join("wraps")) else {
+        return;
+    };
+    for path in dir.filter_map(|entry| Some(entry.ok()?.path())) {
+        let name = format!(
+            "wraps/{}",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        );
+        if CLASSIC_WRAPS.iter().any(|p| path_matches(p, &name)) {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+const CLASSIC_WRAPS: &[&str] = &["/wraps/se-*.json", "/wraps/yubikey.*"];
+
 /* A tombstone on one side and a secret with the same id written after it on the other side is a
 delete undone by `add`, which reuses the id so `restore` still reaches the old versions. Copying
 the tombstone over would hide the new value again */
@@ -458,12 +480,12 @@ pub(crate) fn sync_via_rclone(store: &Store, remote: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::StoreKey;
     use crate::store::{Secret, new_id, now};
     use crate::{crypto, plugin, project};
-    use age::x25519;
     use secrecy::SecretString;
 
-    fn store(dir: &Path) -> (Store, x25519::Identity) {
+    fn store(dir: &Path) -> (Store, StoreKey) {
         let store = Store {
             dir: dir.to_path_buf(),
         };
@@ -799,9 +821,9 @@ mod tests {
         sync(&one, remote.path()).unwrap();
 
         std::thread::sleep(std::time::Duration::from_millis(1100));
-        let theirs = x25519::Identity::generate().to_public();
+        let theirs = StoreKey::generate().to_public();
         let forged = serde_json::to_vec(&secret("wallet/main", "theirs")).unwrap();
-        let ct = crypto::encrypt(&forged, &[Box::new(one.recipient().unwrap())]).unwrap();
+        let ct = crypto::encrypt(&forged, &[one.recipient().unwrap().boxed()]).unwrap();
         fs::write(
             remote
                 .path()
@@ -1080,5 +1102,34 @@ mod tests {
         let a = tempfile::tempdir().unwrap();
         let (one, _key) = store(a.path());
         assert!(sync(&one, Path::new("b2:passbox")).is_err());
+    }
+
+    #[test]
+    fn a_hybrid_store_sends_no_p256_wrap_and_clears_the_ones_a_copy_holds() {
+        let (here, remote) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let store = Store {
+            dir: here.path().to_path_buf(),
+        };
+        let key = store.init_hybrid().unwrap();
+        let pass = SecretString::from("hunter2".to_string());
+        store
+            .create_recovery_wrap_with_factor(&key, pass, Some(10))
+            .unwrap();
+        fs::create_dir_all(here.path().join("wraps-local")).unwrap();
+        fs::write(here.path().join("wraps-local/se-mac.json"), "{}").unwrap();
+        // What the copy held before the rekey
+        fs::create_dir_all(remote.path().join("wraps")).unwrap();
+        for stale in ["se-mac.json", "yubikey.age", "yubikey.recipients"] {
+            fs::write(remote.path().join("wraps").join(stale), "old").unwrap();
+        }
+
+        sync(&store, remote.path()).unwrap();
+
+        for gone in ["wraps/se-mac.json", "wraps/yubikey.age", "wraps-local"] {
+            assert!(!remote.path().join(gone).exists(), "{gone} is in the copy");
+            assert!(gone == "wraps-local" || !here.path().join(gone).exists());
+        }
+        assert!(remote.path().join("wraps/recipient").exists());
+        assert!(remote.path().join("wraps/recovery.age").exists());
     }
 }
