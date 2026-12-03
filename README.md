@@ -612,6 +612,9 @@ passbox rekey                  # an existing store
 #### Before a rekey
 
 - Only this Mac may be using the store. Any other machine that opens it refuses it after the rekey, a client that opens a copy with the passphrase included. `rekey` refuses when it sees another Mac's Enclave wrap, and it cannot see a machine that has none, so stop using the store there first. To use the store there again, move that machine's `~/.passbox` away and set it up from the copy, as in [Recovering on a replacement Mac](#recovering-on-a-replacement-mac).
+- Copy `~/.passbox` to a folder outside it and outside the sync folder, and check the copy opens with `PASSBOX_DIR=<copy> passbox ls`. The rekey keeps the old store as well, and this copy does not depend on the rekey going right.
+- Run `passbox sync` once and check it reports no error, so the pull before the rekey brings in nothing unexpected.
+- Let no other passbox command sit waiting at a prompt.
 - If a YubiKey holds the store, `age-plugin-yubikey` must be installed. The rekey wraps the new key to the same tokens, so none is added again.
 - If sync is on, have a recovery passphrase ready. A store that syncs with a YubiKey alone is asked for a new one, since its YubiKey wrap stops travelling.
 
