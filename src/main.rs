@@ -39,9 +39,9 @@ use cmd::secrets::audit;
 use cmd::secrets::{
     Existing, Input, Notes, add, copy, get, get_encrypted, grant, list_fields, ls, restore, rm,
 };
+use cmd::setup::{PostQuantum, init, rekey};
 #[cfg(feature = "host")]
-use cmd::setup::{enable_sync, machine_add, rekey, run_sync, yubikey_add};
-use cmd::setup::{init, init_post_quantum};
+use cmd::setup::{enable_sync, machine_add, run_sync, yubikey_add};
 use cmd::{mcp, skill};
 use credentials::{held_passphrase, take_credentials, take_stdin_token};
 use secrecy::SecretString;
@@ -93,7 +93,6 @@ enum Command {
         #[arg(long)]
         post_quantum: bool,
     },
-    #[cfg(feature = "host")]
     /// Replace the store key with a post-quantum one and write every secret again under it
     Rekey,
     /// Add a secret, reading the value from stdin or a prompt. An existing name is refused
@@ -359,9 +358,7 @@ fn run() -> Result<()> {
     set_aside_git_files(&store)?;
 
     match cli.command {
-        Command::Init { post_quantum: true } => init_post_quantum(&store),
-        Command::Init { .. } => init(&store),
-        #[cfg(feature = "host")]
+        Command::Init { post_quantum } => init(&store, post_quantum.then_some(PostQuantum)),
         Command::Rekey => rekey(&store),
         Command::Add(args) => add(&store, &args.name, args.input(), args.existing())
             .inspect(|()| written(&store, "add a secret")),

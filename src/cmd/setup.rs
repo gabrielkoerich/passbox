@@ -66,18 +66,15 @@ fn copy(store: &Store, kind: &sync::Kind, remote: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn init(store: &Store) -> Result<()> {
-    let key = store.init()?;
-    bind_new(store, &key)
-}
+/// What `init --post-quantum` asks for, the hybrid store key
+#[derive(Clone, Copy)]
+pub(crate) struct PostQuantum;
 
-/// The same store with the post-quantum key, which `init --post-quantum` asks for
-pub(crate) fn init_post_quantum(store: &Store) -> Result<()> {
-    let key = store.init_hybrid()?;
-    bind_new(store, &key)
-}
-
-fn bind_new(store: &Store, key: &StoreKey) -> Result<()> {
+pub(crate) fn init(store: &Store, asked: Option<PostQuantum>) -> Result<()> {
+    let key = &match asked {
+        Some(PostQuantum) => store.init_hybrid()?,
+        None => store.init()?,
+    };
     eprintln!("store ready at {}", store.dir.display());
     // A Mac joining later compares this, and a replacement Mac has nothing else to compare it with
     eprintln!("its key is {}, keep a note of it", key.to_public());
@@ -500,6 +497,12 @@ pub(crate) fn rekey(store: &Store) -> Result<()> {
     eprintln!("An enrolled phone held the old key, so run `passbox phone add` again.");
     written(store, "rekey the store");
     Ok(())
+}
+
+/// A client holds no Enclave wrap to make again, so its store is rekeyed on a Mac
+#[cfg(not(feature = "host"))]
+pub(crate) fn rekey(_: &Store) -> Result<()> {
+    bail!("this build cannot rekey a store, run `passbox rekey` on a Mac")
 }
 
 #[cfg(feature = "host")]
