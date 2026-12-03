@@ -345,6 +345,9 @@ pub(crate) fn sync(store: &Store, remote: &Path) -> Result<Report> {
 
     let mut report = Report::default();
     let (mut failed, mut first) = (0, None);
+    // A machine still on the old key writes files this store's key does not open, so none comes in
+    let hybrid = store.is_hybrid();
+    let mut old_key = 0;
     let names: Vec<PathBuf> = here.keys().chain(there.keys()).cloned().collect();
     // In any case, since a copy on a disk that keeps case can name it differently and macOS will not
     let own_log = store
@@ -366,6 +369,7 @@ pub(crate) fn sync(store: &Store, remote: &Path) -> Result<Report> {
 
         // This Mac's own audit log is only ever pushed, so a copy cannot rewrite its history
         let own_log = own_log.as_deref() == Some(name.to_string_lossy().to_lowercase().as_str());
+        let foreign = hybrid && secret_id(&name).is_some() && !hybrid_file(&mirrored);
         // A tombstone loses to its secret written after it, so rm then add of one name sticks
         let done = match (ours, theirs) {
             _ if own_log => match ours {
@@ -379,8 +383,16 @@ pub(crate) fn sync(store: &Store, remote: &Path) -> Result<Report> {
                 fs::remove_file(&local).map_err(Into::into)
             }
             (Some(_), None) => push().map(|()| report.pushed += 1),
+            (None, Some(_)) if foreign => {
+                old_key += 1;
+                Ok(())
+            }
             (None, Some(_)) => pull().map(|()| report.pulled += 1),
             (Some(ours), Some(theirs)) if ours > theirs => push().map(|()| report.pushed += 1),
+            (Some(ours), Some(theirs)) if theirs > ours && foreign => {
+                old_key += 1;
+                Ok(())
+            }
             (Some(ours), Some(theirs)) if theirs > ours => pull().map(|()| report.pulled += 1),
             _ => Ok(()),
         };
@@ -391,6 +403,12 @@ pub(crate) fn sync(store: &Store, remote: &Path) -> Result<Report> {
         }
     }
 
+    if old_key > 0 {
+        eprintln!(
+            "left {old_key} file(s) in the copy that another machine wrote under the old store \
+             key. That machine still uses the store, set it up from the copy again"
+        );
+    }
     if let Some(first) = first {
         bail!(
             "could not sync {failed} {} to {}, the copy there is incomplete: {first}",
@@ -399,6 +417,16 @@ pub(crate) fn sync(store: &Store, remote: &Path) -> Result<Report> {
         );
     }
     Ok(report)
+}
+
+/// Whether an age file's first stanza is the hybrid recipient's, read from its header alone
+fn hybrid_file(path: &Path) -> bool {
+    fs::read(path).is_ok_and(|bytes| {
+        bytes
+            .split(|byte| *byte == b'\n')
+            .nth(1)
+            .is_some_and(|line| line.starts_with(b"-> mlkem768x25519 "))
+    })
 }
 
 /// A post-quantum store keeps the wraps a P-256 key opens off every copy, so the ones a copy holds
@@ -1133,5 +1161,44 @@ mod tests {
         }
         assert!(remote.path().join("wraps/recipient").exists());
         assert!(remote.path().join("wraps/recovery.age").exists());
+    }
+
+    /// A machine still on the old key pushes files the new key cannot open, so none is pulled
+    #[test]
+    fn a_hybrid_store_pulls_no_file_written_under_another_key() {
+        let (here, remote) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let store = Store {
+            dir: here.path().to_path_buf(),
+        };
+        let key = store.init_hybrid().unwrap();
+        let pass = SecretString::from("hunter2".to_string());
+        store
+            .create_recovery_wrap_with_factor(&key, pass, Some(10))
+            .unwrap();
+        let mine = new_id();
+        store
+            .put(&mine, &secret("mail/work", "mine"), &key)
+            .unwrap();
+        sync(&store, remote.path()).unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let classic = StoreKey::generate().to_public();
+        let theirs = crypto::encrypt(b"{}", &[classic.boxed()]).unwrap();
+        let fresh = new_id();
+        for id in [&mine, &fresh] {
+            fs::write(remote.path().join(format!("store/{id}.age")), &theirs).unwrap();
+        }
+        // Another machine on the same key is still pulled from
+        let peer = new_id();
+        let ours = crypto::encrypt(b"{}", &[key.to_public().boxed()]).unwrap();
+        fs::write(remote.path().join(format!("store/{peer}.age")), ours).unwrap();
+
+        let report = sync(&store, remote.path()).unwrap();
+
+        assert_eq!(report.pulled, 1);
+        assert!(store.secret_path(&peer).exists());
+        assert!(!store.secret_path(&fresh).exists());
+        assert_eq!(store.load(&mine, &key).unwrap().value, "mine");
+        assert_eq!(store.versions(&mine).unwrap().len(), 0);
     }
 }

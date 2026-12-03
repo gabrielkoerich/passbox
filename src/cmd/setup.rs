@@ -3,6 +3,8 @@
 #[cfg(feature = "host")]
 use super::git::{ensure_store_gitignore, git_push, git_quietly, written};
 use crate::crypto::StoreKey;
+#[cfg(feature = "host")]
+use crate::store::Rekeyed;
 use crate::store::Store;
 #[cfg(feature = "host")]
 use crate::unlock;
@@ -13,6 +15,8 @@ use crate::{sync, yubikey};
 use anyhow::Context;
 use anyhow::{Result, bail};
 use secrecy::SecretString;
+#[cfg(feature = "host")]
+use std::path::PathBuf;
 
 const MIN_PASSPHRASE: usize = 12;
 
@@ -416,11 +420,13 @@ fn check_token(store: &Store, key: &StoreKey, recipient: &str) -> Result<()> {
 #[cfg(feature = "host")]
 pub(crate) fn rekey(store: &Store) -> Result<()> {
     if store.rekey_pending() {
+        let _lock = store.rekey_lock()?;
         let kept = store.finish_rekey()?;
         eprintln!("finished the rekey that was cut off");
         eprintln!("the store it replaced is in {}", kept.display());
         return Ok(());
     }
+    let _lock = store.rekey_lock()?;
     store.abandon_unready_rekey()?;
     if store.is_hybrid() {
         bail!("this store already has a post-quantum key");
@@ -455,6 +461,14 @@ pub(crate) fn rekey(store: &Store) -> Result<()> {
         Ok(Some(_)) => eprintln!("Run `passbox sync` first if another machine wrote to the copy."),
         _ => {}
     }
+    // Again, since the pull is what brings another Mac's wrap in
+    let others = store.other_machines();
+    if !others.is_empty() {
+        bail!(
+            "the copy shows this store is also bound to {}, so nothing was changed",
+            others.join(", ")
+        );
+    }
     let old = unlock(store, "replace the store key with a post-quantum one")?;
     // Everything a person types is asked before any file is written
     let pass = if store.has_recovery_wrap() {
@@ -479,26 +493,12 @@ pub(crate) fn rekey(store: &Store) -> Result<()> {
     };
 
     let new = StoreKey::generate_hybrid();
-    let (staged, done) = store.begin_rekey(&old, &new)?;
-    if store.has_se_wrap() {
-        staged.create_se_wrap(&new)?;
+    let swapped = stage_and_swap(store, &old, &new, &tokens, pass);
+    if swapped.is_err() {
+        // What a failed rekey staged holds the new key's wraps, so it does not stay on disk
+        let _ = store.abandon_unready_rekey();
     }
-    if !tokens.is_empty() {
-        staged.wrap_to_yubikeys(&new, &tokens)?;
-    }
-    if let Some(pass) = pass {
-        staged.create_recovery_wrap_with_factor(
-            &new,
-            SecretString::from(pass.clone()),
-            test_work_factor(),
-        )?;
-        staged.check_recovery_wrap(SecretString::from(pass), &new)?;
-    }
-    // Each new wrap is opened before the old store is retired, a YubiKey's aside, which needs a touch
-    if store.has_se_wrap() {
-        staged.check_se_wrap(&new, "check the new store key opens on this Mac")?;
-    }
-    let kept = store.commit_rekey(&staged, &old, &new)?;
+    let (done, kept) = swapped?;
 
     eprintln!(
         "rekeyed {} secrets, {} versions and {} tombstones",
@@ -522,6 +522,37 @@ pub(crate) fn rekey(store: &Store) -> Result<()> {
 #[cfg(not(feature = "host"))]
 pub(crate) fn rekey(_: &Store) -> Result<()> {
     bail!("this build cannot rekey a store, run `passbox rekey` on a Mac")
+}
+
+#[cfg(feature = "host")]
+fn stage_and_swap(
+    store: &Store,
+    old: &StoreKey,
+    new: &StoreKey,
+    tokens: &[String],
+    pass: Option<String>,
+) -> Result<(Rekeyed, PathBuf)> {
+    let (staged, done) = store.begin_rekey(old, new)?;
+    if store.has_se_wrap() {
+        staged.create_se_wrap(new)?;
+    }
+    if !tokens.is_empty() {
+        staged.wrap_to_yubikeys(new, tokens)?;
+    }
+    if let Some(pass) = pass {
+        staged.create_recovery_wrap_with_factor(
+            new,
+            SecretString::from(pass.clone()),
+            test_work_factor(),
+        )?;
+        staged.check_recovery_wrap(SecretString::from(pass), new)?;
+    }
+    // Each new wrap is opened before the old store is retired, a YubiKey's aside, which needs a touch
+    if store.has_se_wrap() {
+        staged.check_se_wrap(new, "check the new store key opens on this Mac")?;
+    }
+    let kept = store.commit_rekey(&staged, old, new)?;
+    Ok((done, kept))
 }
 
 #[cfg(feature = "host")]

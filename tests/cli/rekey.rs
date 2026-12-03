@@ -126,3 +126,23 @@ fn a_rekey_brings_the_copy_in_first() {
     assert_eq!(one.read("bank/new").unwrap(), "from-two");
     assert_eq!(one.read("mail/work").unwrap(), "first");
 }
+
+/// The pull before a rekey is what shows a second Mac's wrap, so the check runs after it
+#[test]
+fn a_rekey_refuses_a_second_mac_that_the_copy_brings_in() {
+    let remote = tempfile::tempdir().unwrap();
+    let cli = Cli::new();
+    cli.run(&["add", "mail/work"], Some("v")).unwrap();
+    cli.note(
+        &["sync", "--enable"],
+        Some(&format!("2\n{}\n", remote.path().display())),
+    );
+    std::fs::write(remote.path().join("wraps/se-othermac.json"), "{}").unwrap();
+
+    let refused = cli.run(&["rekey"], Some("y\n")).unwrap_err();
+    assert!(refused.contains("also bound to othermac"), "{refused}");
+    assert!(!recipient(cli.path()).starts_with("age1pq1"));
+    assert!(!cli.path().join("rekey").exists());
+    assert!(remote.path().join("wraps/se-othermac.json").exists());
+    assert_eq!(cli.read("mail/work").unwrap(), "v");
+}

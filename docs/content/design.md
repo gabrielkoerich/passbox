@@ -64,6 +64,14 @@ Rejected: moving every store to it on upgrade. It changes how a copy is opened, 
 
 **A swap that was cut off is finished by running `rekey` again.** `rekey/ready` marks a staged store that passed its check. While it exists every other command refuses, `sync` and `init` included, since either would rebuild a folder the swap had moved away. Rejected: finishing it on the next unlock, which would move the store in the middle of a read.
 
+**One rekey at a time.** `rekey` holds a lock on `rekey.lock` for its whole run. Rejected: no lock, since the message a refused command prints names `passbox rekey`, and a second one would run the swap or clear `rekey/` under the first.
+
+**`ready` lists what the swap must find, and `rekey/done` what it has moved.** A folder that is listed, not done and not staged means the staged store was damaged. With nothing moved the rekey is dropped. Otherwise it stops and names `classic/<time>/`, since swapping the rest in would leave secrets under one key and wraps for the other. Cost: that last state needs a person to move folders back.
+
+**A key from before the rekey writes nothing.** `put` and `delete` compare the key they are given with the pin. Rejected: trusting the caller, which let a command that unlocked first and wrote later store a value only the old key opens.
+
+**A hybrid store pulls no secret file under another key.** A directory sync reads the header of each incoming secret file and leaves a classic one in the copy, with a count. Rejected: pulling it and letting the read fail, which also replaced a readable value with an unreadable one. Cost: an rclone copy is not filtered.
+
 **A write during a rekey stops it.** There is no store lock, so `begin_rekey` records a hash of every file under `store/`. `commit_rekey` puts `rekey/checking` down, which makes every other passbox refuse to write, compares the hashes again, and only then writes `ready`. Rejected: comparing without the marker, which leaves a gap for a delete to land in and be undone by the swap.
 
 **The copy comes in before the rewrite.** A rekey gives every file a new modification time, and sync lets the newest win, so a directory copy is pulled first. Cost: an rclone or git copy is not, and the owner is told to sync.

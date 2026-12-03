@@ -629,7 +629,7 @@ The first four come before any file is written. The last comes after the new sto
 
 When sync copies to a directory, `rekey` first brings in what the copy holds, so a newer write there is not lost.
 
-It then writes every secret, version, tombstone and audit line again under a new key, in `~/.passbox/rekey/`. Before it touches the live store it opens each new secret and version and compares it with the old one, opens the new passphrase and Enclave wraps, and checks that the live store did not change while it worked. A check that fails stops the rekey with nothing changed. Then it swaps the two stores with renames, and the one it replaced goes to `~/.passbox/classic/<time>/`.
+It then writes every secret, version, tombstone and audit line again under a new key, in `~/.passbox/rekey/`. Before it touches the live store it opens each new secret and version and compares it with the old one, opens the new passphrase and Enclave wraps, and checks that the live store did not change while it worked. A check that fails stops the rekey with nothing changed, and what it staged is removed. Then it swaps the two stores with renames, and the one it replaced goes to `~/.passbox/classic/<time>/`. Only one rekey runs on a store at a time.
 
 It then prints how many secrets, versions and tombstones it carried, and the new public key. If sync copies to a directory, the copy is updated in the same run, and the Enclave and YubiKey wraps it held are removed from it.
 
@@ -644,6 +644,10 @@ It then prints how many secrets, versions and tombstones it carried, and the new
 #### If it is cut off
 
 A rekey cut off before the swap has changed nothing, and running it again starts over. One cut off during the swap leaves the store between two keys, and every other command, `sync` and `init` included, refuses and names `passbox rekey`. Run it again and it finishes the swap.
+
+A command that had unlocked before the rekey and writes after it, such as an `add --replace` left waiting for its value, refuses and asks to be run again.
+
+If another machine still writes under the old key, `sync` leaves its files in the copy, says how many, and pulls none of them.
 
 #### Reading the old store
 
