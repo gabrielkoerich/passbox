@@ -609,14 +609,27 @@ passbox init --post-quantum    # a new store
 passbox rekey                  # an existing store
 ```
 
-#### Before a rekey
+#### Rekey a store, step by step
 
-- Only this Mac may be using the store. Any other machine that opens it refuses it after the rekey, a client that opens a copy with the passphrase included. `rekey` refuses when it sees another Mac's Enclave wrap, and it cannot see a machine that has none, so stop using the store there first. To use the store there again, move that machine's `~/.passbox` away and set it up from the copy, as in [Recovering on a replacement Mac](#recovering-on-a-replacement-mac).
-- Copy `~/.passbox` to a folder outside it and outside the sync folder, and check the copy opens with `PASSBOX_DIR=<copy> passbox ls`. The rekey keeps the old store as well, and this copy does not depend on the rekey going right.
-- Run `passbox sync` once and check it reports no error, so the pull before the rekey brings in nothing unexpected.
-- Let no other passbox command sit waiting at a prompt.
-- If a YubiKey holds the store, `age-plugin-yubikey` must be installed. The rekey wraps the new key to the same tokens, so none is added again.
-- If sync is on, have a recovery passphrase ready. A store that syncs with a YubiKey alone is asked for a new one, since its YubiKey wrap stops travelling.
+1. Stop using the store on every other machine. Any machine that opens it refuses it after the rekey, a client that opens a copy with the passphrase included. `rekey` refuses when it sees another Mac's Enclave wrap, and it cannot see a machine that has none.
+2. Let no other passbox command sit waiting at a prompt.
+3. Copy the store to a folder outside it and outside the sync folder, and check the copy opens. The rekey keeps the old store as well, and this copy does not depend on the rekey going right.
+
+   ```bash
+   rsync -a --exclude '*.sock' ~/.passbox/ ~/passbox-before-rekey/
+   PASSBOX_DIR=~/passbox-before-rekey passbox ls
+   ```
+
+4. If sync is on, run `passbox sync` and check it reports no error, so the pull before the rekey brings in nothing unexpected.
+5. If sync is on, have a recovery passphrase ready. A store that syncs with a YubiKey alone is asked for a new one, since its YubiKey wrap stops travelling.
+6. If a YubiKey holds the store, check that `age-plugin-yubikey` is installed. The rekey wraps the new key to the same tokens, so none is added again.
+7. Run `passbox rekey` and answer [what it asks](#what-it-asks).
+8. Check the count it printed against `passbox ls`, and read a few secrets.
+9. Run `passbox phone add` again if a phone was enrolled. Its wrap held the old key.
+10. Expect one prompt each for a project, a plugin window and an SSH window you had approved. Those approvals were signed under the old key.
+11. Keep `~/.passbox/classic/<time>/` and your own copy through a few days of normal use, then trash both. Each still opens with the old key.
+12. Change the secrets that matter. A copy made before the rekey still opens with the old key, whether that is the sync folder's history, a git remote or a backup.
+13. To use the store on another machine again, move that machine's `~/.passbox` away and set it up from the copy, as in [Recovering on a replacement Mac](#recovering-on-a-replacement-mac).
 
 #### What it asks
 
@@ -635,14 +648,6 @@ When sync copies to a directory, `rekey` first brings in what the copy holds, so
 It then writes every secret, version, tombstone and audit line again under a new key, in `~/.passbox/rekey/`. Before it touches the live store it opens each new secret and version and compares it with the old one, opens the new passphrase and Enclave wraps, and checks that the live store did not change while it worked. A check that fails stops the rekey with nothing changed, and what it staged is removed. Then it swaps the two stores with renames, and the one it replaced goes to `~/.passbox/classic/<time>/`. Only one rekey runs on a store at a time.
 
 It then prints how many secrets, versions and tombstones it carried, and the new public key. If sync copies to a directory, the copy is updated in the same run, and the Enclave and YubiKey wraps it held are removed from it.
-
-#### After a rekey
-
-1. Check the count it printed against `passbox ls`, and read a few secrets.
-2. Run `passbox phone add` again if a phone was enrolled. Its wrap held the old key.
-3. Expect one prompt each for a project, a plugin window and an SSH window you had approved. Those approvals were signed under the old key.
-4. Trash `~/.passbox/classic/<time>/` once you are sure. It still opens with the old key.
-5. Change the secrets that matter. A copy made before the rekey still opens with the old key, whether that is the sync folder's history, a git remote or a backup.
 
 #### If it is cut off
 
