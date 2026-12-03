@@ -209,7 +209,22 @@ impl Store {
     pub(crate) fn rekey_pending(&self) -> bool {
         self.rekey_ready_path().exists()
     }
-    fn refuse_mid_rekey(&self) -> Result<()> {
+    /// Down while a rekey compares the live store with what it staged, so nothing writes meanwhile
+    fn rekey_checking_path(&self) -> PathBuf {
+        self.rekey_dir().join("checking")
+    }
+    /// A rekey that stopped before `ready` swapped nothing, so what it staged is only removed
+    #[cfg(feature = "host")]
+    pub(crate) fn abandon_unready_rekey(&self) -> Result<()> {
+        if !self.rekey_pending() && self.rekey_dir().exists() {
+            fs::remove_dir_all(self.rekey_dir())?;
+        }
+        Ok(())
+    }
+    pub(crate) fn refuse_mid_rekey(&self) -> Result<()> {
+        if self.rekey_checking_path().exists() {
+            bail!("a rekey is checking this store, or one was cut off, run `passbox rekey`");
+        }
         if self.rekey_pending() {
             bail!("a rekey was cut off before it finished, run `passbox rekey` to finish it");
         }
@@ -351,6 +366,8 @@ impl Store {
     }
 
     fn init_with(&self, key: StoreKey) -> Result<StoreKey> {
+        // Mid swap the wraps are briefly absent, which would pass for no store at all
+        self.refuse_mid_rekey()?;
         if self.is_initialised() {
             bail!("{} is already initialised", self.dir.display());
         }
@@ -465,6 +482,7 @@ impl Store {
     /// The token prompts for a touch itself, so passbox raises nothing here
     #[cfg(feature = "host")]
     pub(crate) fn unlock_with_yubikey(&self) -> Result<StoreKey> {
+        self.refuse_mid_rekey()?;
         let wrapped = fs::read(self.yubikey_wrap_path()).context("no YubiKey wrap")?;
         let raw = crypto::decrypt(&wrapped, &[yubikey::identity()?])
             .context("the YubiKey refused, or it is not the one this was wrapped to")?;
@@ -601,6 +619,7 @@ impl Store {
     }
 
     pub(crate) fn unlock_with_passphrase(&self, passphrase: SecretString) -> Result<StoreKey> {
+        self.refuse_mid_rekey()?;
         let wrapped = fs::read(self.recovery_path()).context("no recovery wrap")?;
         let raw = crypto::decrypt(&wrapped, &[Box::new(scrypt::Identity::new(passphrase))])
             .context("wrong passphrase")?;
@@ -627,6 +646,7 @@ impl Store {
     /// Raise a Touch ID prompt worded by `reason`, then open the store key.
     #[cfg(feature = "host")]
     pub(crate) fn unlock_with_se(&self, reason: &str) -> Result<StoreKey> {
+        self.refuse_mid_rekey()?;
         let plain = se::unwrap(&self.se_wrap()?, reason)?;
         self.trusted(key_from_bytes(&plain)?)
     }
@@ -639,6 +659,7 @@ impl Store {
         reason: &str,
         done: impl FnOnce(Result<StoreKey>) + Send + 'static,
     ) -> Result<se::Prompt> {
+        self.refuse_mid_rekey()?;
         let store = self.clone();
         se::unwrap_in_background(&self.se_wrap()?, reason, move |plain| {
             done(plain.and_then(|plain| store.trusted(key_from_bytes(&plain)?)));
@@ -693,6 +714,8 @@ impl Store {
             &staged.recipient_path(),
             new.to_public().to_string().as_bytes(),
         )?;
+        // Taken before the first file is read, so a write that lands while this runs is seen
+        write_private(&staged.dir.join("seen"), self.snapshot()?.as_bytes())?;
 
         let mut done = Rekeyed::default();
         for id in self.ids_with_files()? {
@@ -777,8 +800,85 @@ impl Store {
                 bail!("{id} did not come out of the rekey as it went in, so nothing was changed");
             }
         }
+        for id in subdirs(&self.versions_dir())? {
+            for (stamp, before) in self.versions(&id)? {
+                let Ok(before) = load_path(&before, old) else {
+                    continue;
+                };
+                let after = staged.versions_dir().join(&id).join(format!("{stamp}.age"));
+                let same = open(&after, &id, new).is_ok_and(|(after, _)| {
+                    serde_json::to_vec(&after).ok() == serde_json::to_vec(&before).ok()
+                });
+                if !same {
+                    bail!("a version of {id} did not survive the rekey, so nothing was changed");
+                }
+            }
+        }
+        for id in self.tombed()? {
+            if self.sealed_tomb(&id, old) != staged.sealed_tomb(&id, new) {
+                bail!("the tombstone of {id} did not survive the rekey, so nothing was changed");
+            }
+        }
+        flush(&staged.dir)?;
+
+        /* `checking` goes down first, since from then on every other passbox refuses to write. Only
+        then is the live store compared with what it was when staging began, so an add, a change
+        or a delete that landed in between stops the rekey instead of being lost in the swap */
+        write_private(&self.rekey_checking_path(), b"")?;
+        let seen = fs::read_to_string(staged.dir.join("seen")).unwrap_or_default();
+        if self.snapshot()? != seen {
+            fs::remove_file(self.rekey_checking_path())?;
+            bail!("the store changed while it was rekeyed, so nothing was changed. Run it again");
+        }
         write_private(&self.rekey_ready_path(), now().to_string().as_bytes())?;
+        fs::remove_file(self.rekey_checking_path())?;
+        flush(&staged.dir)?;
         self.finish_rekey()
+    }
+
+    /// Every file under `store/` with a hash of its bytes, which is what a write or a delete changes
+    #[cfg(feature = "host")]
+    fn snapshot(&self) -> Result<String> {
+        let mut lines = Vec::new();
+        let mut dirs = vec![self.secrets_dir()];
+        while let Some(dir) = dirs.pop() {
+            if !dir.exists() {
+                continue;
+            }
+            for entry in fs::read_dir(&dir)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_none_or(|e| e != "tmp") {
+                    let relative = path.strip_prefix(&self.dir).unwrap_or(&path);
+                    let hash = hex::encode(Sha256::digest(fs::read(&path)?));
+                    lines.push(format!("{} {hash}\n", relative.display()));
+                }
+            }
+        }
+        lines.sort();
+        Ok(lines.concat())
+    }
+
+    /// The new passphrase wrap opens to the new key, checked before the old store is retired
+    #[cfg(feature = "host")]
+    pub(crate) fn check_recovery_wrap(
+        &self,
+        passphrase: SecretString,
+        key: &StoreKey,
+    ) -> Result<()> {
+        let wrapped = fs::read(self.recovery_path()).context("no recovery wrap")?;
+        let raw = crypto::decrypt(&wrapped, &[Box::new(scrypt::Identity::new(passphrase))])
+            .context("the new recovery wrap does not open")?;
+        same_key(&key_from_bytes(&raw)?, key)
+    }
+
+    /// The same for the new Enclave wrap, which costs one more fingerprint
+    #[cfg(feature = "host")]
+    pub(crate) fn check_se_wrap(&self, key: &StoreKey, reason: &str) -> Result<()> {
+        let plain = se::unwrap(&self.se_wrap()?, reason)
+            .context("the new Secure Enclave wrap does not open")?;
+        same_key(&key_from_bytes(&plain)?, key)
     }
 
     /// The swap, every step of which is a rename that a second run skips once it is done
@@ -802,7 +902,13 @@ impl Store {
                 continue;
             }
             if live.exists() {
-                fs::rename(&live, kept.join(name))?;
+                // The old one is already kept, so this one appeared since and is set beside it
+                let to = if kept.join(name).exists() {
+                    kept.join(format!("{name}.stray-{}", now()))
+                } else {
+                    kept.join(name)
+                };
+                fs::rename(&live, to)?;
             }
             fs::rename(&new, &live)?;
         }
@@ -813,14 +919,16 @@ impl Store {
             format!("windows-ssh-{host}.json"),
             "recipient.pin".to_string(),
         ];
+        // A second run finds the new pin live, and the kept one must stay the old store's
         for name in &retired {
             let live = self.dir.join(name);
-            if live.exists() {
+            if live.exists() && !kept.join(name).exists() {
                 fs::rename(&live, kept.join(name))?;
             }
         }
         let public = fs::read_to_string(self.recipient_path())?;
         write_private(&self.pin_path(), public.trim().as_bytes())?;
+        fs::remove_file(self.rekey_ready_path())?;
         fs::remove_dir_all(&staged)?;
         Ok(kept)
     }
@@ -1217,6 +1325,29 @@ fn carry(from: &Path, to: &Path, id: &str, old: &StoreKey, new: &StoreKey) -> Re
             Ok(false)
         }
     }
+}
+
+#[cfg(feature = "host")]
+fn same_key(opened: &StoreKey, key: &StoreKey) -> Result<()> {
+    if opened.to_public() != key.to_public() {
+        bail!("the new wrap opened a different key, so nothing was changed");
+    }
+    Ok(())
+}
+
+/// Every staged file and folder reaches the disk before `ready` says the staged store is whole
+#[cfg(feature = "host")]
+fn flush(dir: &Path) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            flush(&path)?;
+        } else {
+            fs::File::open(&path)?.sync_all()?;
+        }
+    }
+    fs::File::open(dir)?.sync_all()?;
+    Ok(())
 }
 
 #[cfg(feature = "host")]
@@ -2240,5 +2371,134 @@ mod tests {
             .unwrap()
             .to_string_lossy();
         assert!(!machine_local(&relative), "{relative}");
+    }
+
+    /// Running `rekey` again after a crash late in the swap must leave the kept store's pin alone
+    #[cfg(feature = "host")]
+    #[test]
+    fn finishing_a_rekey_twice_keeps_the_old_store_openable() {
+        let (_tmp, store, old) = store();
+        let id = new_id();
+        store.put(&id, &secret("a/b", "v"), &old).unwrap();
+        let new = StoreKey::generate_hybrid();
+        let (staged, _) = store.begin_rekey(&old, &new).unwrap();
+        let kept = store.commit_rekey(&staged, &old, &new).unwrap();
+        let stamp = kept.file_name().unwrap().to_string_lossy().to_string();
+
+        // Cut off after the new pin and before `rekey/` went
+        fs::create_dir_all(store.rekey_dir()).unwrap();
+        write_private(&store.rekey_ready_path(), stamp.as_bytes()).unwrap();
+        assert_eq!(store.finish_rekey().unwrap(), kept);
+
+        let pin = fs::read_to_string(kept.join("recipient.pin")).unwrap();
+        assert_eq!(pin, old.to_public().to_string());
+        let before = Store { dir: kept };
+        let pass = SecretString::from("hunter2".to_string());
+        assert!(before.unlock_with_passphrase(pass).is_ok());
+        assert_eq!(store.load(&id, &new).unwrap().value, "v");
+    }
+
+    /// A folder that appeared where the swap had moved one away is set aside, never renamed onto
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_swap_finishes_over_a_folder_that_appeared_meanwhile() {
+        let (_tmp, store, old) = store();
+        let id = new_id();
+        store.put(&id, &secret("a/b", "v"), &old).unwrap();
+        let new = StoreKey::generate_hybrid();
+        store.begin_rekey(&old, &new).unwrap();
+
+        write_private(&store.rekey_ready_path(), b"7").unwrap();
+        fs::create_dir_all(store.dir.join("classic/7")).unwrap();
+        fs::rename(store.secrets_dir(), store.dir.join("classic/7/store")).unwrap();
+        fs::create_dir_all(store.secrets_dir()).unwrap();
+        fs::write(store.secrets_dir().join("stray.age"), "x").unwrap();
+
+        let kept = store.finish_rekey().unwrap();
+        assert_eq!(store.load(&id, &new).unwrap().value, "v");
+        let before = Store { dir: kept.clone() };
+        assert_eq!(before.load(&id, &old).unwrap().value, "v");
+        let strays = fs::read_dir(&kept)
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|name| name.starts_with("store.stray-"))
+            .count();
+        assert_eq!(strays, 1);
+    }
+
+    /// A write that lands while the rekey stages would be lost in the swap, so the rekey stops
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_rekey_stops_when_the_store_changed_under_it() {
+        for change in ["delete", "add", "replace"] {
+            let (_tmp, store, old) = store();
+            let id = new_id();
+            store.put(&id, &secret("a/b", "v"), &old).unwrap();
+            let new = StoreKey::generate_hybrid();
+            let (staged, _) = store.begin_rekey(&old, &new).unwrap();
+            match change {
+                "delete" => store.delete(&id, &old).unwrap(),
+                "add" => store.put(&new_id(), &secret("c/d", "w"), &old).unwrap(),
+                _ => store.put(&id, &secret("a/b", "v2"), &old).unwrap(),
+            }
+
+            let refused = store.commit_rekey(&staged, &old, &new).unwrap_err();
+            assert!(
+                refused.to_string().contains("nothing was changed"),
+                "{change}: {refused}"
+            );
+            assert!(!store.is_hybrid(), "{change}");
+            assert!(
+                store.recipient().is_ok(),
+                "{change} left the store refusing to open"
+            );
+        }
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn a_rekey_stops_when_a_staged_version_or_wrap_is_wrong() {
+        let (_tmp, store, old) = store();
+        let id = new_id();
+        store.put(&id, &secret("a/b", "first"), &old).unwrap();
+        store.put(&id, &secret("a/b", "second"), &old).unwrap();
+        let new = StoreKey::generate_hybrid();
+        let (staged, _) = store.begin_rekey(&old, &new).unwrap();
+
+        // A passphrase wrap that holds another key is caught before anything is retired
+        let pass = SecretString::from("hunter2".to_string());
+        staged
+            .create_recovery_wrap_with_factor(&StoreKey::generate_hybrid(), pass.clone(), Some(10))
+            .unwrap();
+        assert!(staged.check_recovery_wrap(pass, &new).is_err());
+
+        let (stamp, _) = store.versions(&id).unwrap()[0];
+        let version = staged.versions_dir().join(&id).join(format!("{stamp}.age"));
+        write_sealed(&version, &id, &secret("a/b", "other"), &new).unwrap();
+        let refused = store.commit_rekey(&staged, &old, &new).unwrap_err();
+        assert!(refused.to_string().contains("version"), "{refused}");
+        assert_eq!(store.load(&id, &old).unwrap().value, "second");
+    }
+
+    /// Mid swap the wraps are briefly gone, and that must never read as "no store here"
+    #[cfg(feature = "host")]
+    #[test]
+    fn nothing_opens_or_starts_a_store_mid_swap() {
+        let (_tmp, store, old) = store();
+        let new = StoreKey::generate_hybrid();
+        store.begin_rekey(&old, &new).unwrap();
+        write_private(&store.rekey_ready_path(), b"7").unwrap();
+        fs::create_dir_all(store.dir.join("classic/7")).unwrap();
+        fs::rename(store.wraps_dir(), store.dir.join("classic/7/wraps")).unwrap();
+
+        let pass = SecretString::from("hunter2".to_string());
+        for refused in [
+            store.init().err().unwrap(),
+            store.unlock_with_passphrase(pass).err().unwrap(),
+        ] {
+            assert!(refused.to_string().contains("passbox rekey"), "{refused}");
+        }
+        store.finish_rekey().unwrap();
+        assert!(store.is_hybrid());
     }
 }

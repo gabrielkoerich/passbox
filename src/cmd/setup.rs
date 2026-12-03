@@ -9,6 +9,8 @@ use crate::unlock;
 use crate::{ask, headless};
 #[cfg(feature = "host")]
 use crate::{sync, yubikey};
+#[cfg(feature = "host")]
+use anyhow::Context;
 use anyhow::{Result, bail};
 use secrecy::SecretString;
 
@@ -419,6 +421,7 @@ pub(crate) fn rekey(store: &Store) -> Result<()> {
         eprintln!("the store it replaced is in {}", kept.display());
         return Ok(());
     }
+    store.abandon_unready_rekey()?;
     if store.is_hybrid() {
         bail!("this store already has a post-quantum key");
     }
@@ -434,6 +437,8 @@ pub(crate) fn rekey(store: &Store) -> Result<()> {
     eprintln!("This replaces the store key with a post-quantum one, ML-KEM-768 with X25519.");
     eprintln!("Every secret and version is written again, and the old store is kept beside it.");
     eprintln!("Approved projects, plugin and SSH windows and an enrolled phone are asked again.");
+    eprintln!("Any other machine that opens this store, with the passphrase or a YubiKey, will");
+    eprintln!("refuse it afterwards. Stop using the store there first.");
     if !matches!(
         prompt("Go ahead? [y/N] ")?.to_lowercase().as_str(),
         "y" | "yes"
@@ -441,6 +446,15 @@ pub(crate) fn rekey(store: &Store) -> Result<()> {
         bail!("nothing was changed");
     }
 
+    // What another machine wrote to the copy comes in first, or the rewritten files would beat it
+    match sync::configured(store) {
+        Ok(Some(copy)) if copy.kind == sync::Kind::Directory => {
+            sync::sync(store, std::path::Path::new(&copy.target))
+                .context("could not bring the copy in first, so nothing was changed")?;
+        }
+        Ok(Some(_)) => eprintln!("Run `passbox sync` first if another machine wrote to the copy."),
+        _ => {}
+    }
     let old = unlock(store, "replace the store key with a post-quantum one")?;
     // Everything a person types is asked before any file is written
     let pass = if store.has_recovery_wrap() {
@@ -475,9 +489,14 @@ pub(crate) fn rekey(store: &Store) -> Result<()> {
     if let Some(pass) = pass {
         staged.create_recovery_wrap_with_factor(
             &new,
-            SecretString::from(pass),
+            SecretString::from(pass.clone()),
             test_work_factor(),
         )?;
+        staged.check_recovery_wrap(SecretString::from(pass), &new)?;
+    }
+    // Each new wrap is opened before the old store is retired, a YubiKey's aside, which needs a touch
+    if store.has_se_wrap() {
+        staged.check_se_wrap(&new, "check the new store key opens on this Mac")?;
     }
     let kept = store.commit_rekey(&staged, &old, &new)?;
 

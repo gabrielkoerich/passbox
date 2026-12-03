@@ -345,6 +345,15 @@ fn set_aside_git_files(store: &Store) -> Result<()> {
     Ok(())
 }
 
+/// A swap that was cut off leaves the store between two keys, so only `rekey` may touch it
+fn open_store(command: &Command) -> Result<Store> {
+    let store = Store::open()?;
+    if !matches!(command, Command::Rekey) {
+        store.refuse_mid_rekey()?;
+    }
+    Ok(store)
+}
+
 fn run() -> Result<()> {
     let cli = Cli::parse();
     if let Command::Skill { action } = cli.command {
@@ -353,7 +362,7 @@ fn run() -> Result<()> {
             SkillAction::Check { dir } => skill::check(dir),
         };
     }
-    let store = Store::open()?;
+    let store = open_store(&cli.command)?;
     store.remove_name_index()?;
     set_aside_git_files(&store)?;
 

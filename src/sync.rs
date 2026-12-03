@@ -331,6 +331,8 @@ pub(crate) fn sync(store: &Store, remote: &Path) -> Result<Report> {
         );
     }
     check_destination(store, remote)?;
+    // A sync mid swap would rebuild the folder the swap had just moved away
+    store.refuse_mid_rekey()?;
     if store.is_hybrid() {
         drop_classic_wraps(remote);
     }

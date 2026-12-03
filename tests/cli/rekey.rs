@@ -81,3 +81,48 @@ fn a_rekey_under_a_running_broker_keeps_reads_working() {
         .collect();
     assert_eq!(synced, ["recipient"]);
 }
+
+/// A swap that was cut off leaves the store between two keys, so every other command says so
+#[test]
+fn every_command_but_rekey_refuses_a_store_mid_swap() {
+    let remote = tempfile::tempdir().unwrap();
+    let cli = Cli::new();
+    cli.run(&["add", "mail/work"], Some("v")).unwrap();
+    cli.note(
+        &["sync", "--enable"],
+        Some(&format!("2\n{}\n", remote.path().display())),
+    );
+    let ready = cli.path().join("rekey/ready");
+    std::fs::create_dir_all(ready.parent().unwrap()).unwrap();
+    std::fs::write(&ready, "7").unwrap();
+
+    for args in [&["ls"][..], &["sync"], &["init"], &["add", "x/y"]] {
+        let refused = cli.run(args, Some("v")).unwrap_err();
+        assert!(refused.contains("passbox rekey"), "{args:?}: {refused}");
+    }
+    assert!(cli.read("mail/work").unwrap_err().contains("passbox rekey"));
+
+    cli.run(&["rekey"], None).unwrap();
+    assert_eq!(cli.read("mail/work").unwrap(), "v");
+}
+
+/// What another machine wrote to the copy is pulled before the rekey, so the rewrite cannot beat it
+#[test]
+fn a_rekey_brings_the_copy_in_first() {
+    let remote = tempfile::tempdir().unwrap();
+    let (one, two) = (Cli::new(), Cli::empty());
+    one.run(&["add", "mail/work"], Some("first")).unwrap();
+    one.note(
+        &["sync", "--enable"],
+        Some(&format!("2\n{}\n", remote.path().display())),
+    );
+    two.sync(remote.path());
+    std::thread::sleep(Duration::from_millis(1100));
+    two.run(&["add", "bank/new"], Some("from-two")).unwrap();
+    two.sync(remote.path());
+
+    one.note(&["rekey"], Some("y\n"));
+
+    assert_eq!(one.read("bank/new").unwrap(), "from-two");
+    assert_eq!(one.read("mail/work").unwrap(), "first");
+}

@@ -60,9 +60,13 @@ Rejected: moving every store to it on upgrade. It changes how a copy is opened, 
 
 **Both kinds stay.** `StoreKey` holds either, and the key's own text says which. A classic store is still made, opened and written, and `crypto::key` is the one module that allows what `age` deprecates.
 
-**A rekey stages, checks and swaps.** It writes the whole store under the new key in `rekey/`, opens every staged file with the new key, compares it with the live one, then swaps by rename. The store it replaced goes to `classic/<time>/`. Rejected: writing in place, as the first seal does. A run cut off there leaves files under two keys and wraps for one. Cost: the store is on disk twice until the owner trashes `classic/`.
+**A rekey stages, checks and swaps.** It writes the whole store under the new key in `rekey/`, opens every staged secret and version with the new key and compares it with the live one, checks each tombstone's seal, opens the new passphrase and Enclave wraps, then swaps by rename. The YubiKey wrap is not opened, since that needs a touch. The store it replaced goes to `classic/<time>/`. Rejected: writing in place, as the first seal does. A run cut off there leaves files under two keys and wraps for one. Cost: the store is on disk twice until the owner trashes `classic/`.
 
-**A swap that was cut off is finished by running `rekey` again.** `rekey/ready` marks a staged store that passed its check, and while it exists the store refuses to open. Rejected: finishing it on the next unlock, which would move the store in the middle of a read.
+**A swap that was cut off is finished by running `rekey` again.** `rekey/ready` marks a staged store that passed its check. While it exists every other command refuses, `sync` and `init` included, since either would rebuild a folder the swap had moved away. Rejected: finishing it on the next unlock, which would move the store in the middle of a read.
+
+**A write during a rekey stops it.** There is no store lock, so `begin_rekey` records a hash of every file under `store/`. `commit_rekey` puts `rekey/checking` down, which makes every other passbox refuse to write, compares the hashes again, and only then writes `ready`. Rejected: comparing without the marker, which leaves a gap for a delete to land in and be undone by the swap.
+
+**The copy comes in before the rewrite.** A rekey gives every file a new modification time, and sync lets the newest win, so a directory copy is pulled first. Cost: an rclone or git copy is not, and the owner is told to sync.
 
 **P-256 wraps leave the copy.** The Enclave wrap and the YubiKey wrap each sit beside the public key that opens them. In a copy of a hybrid store they would be the weak way in, so a hybrid store keeps them in `wraps-local/`, which never syncs, and a directory sync removes the ones a copy still holds. Rejected: syncing them as a classic store does, which leaves a copy no stronger than P-256. Cost: a copy opens with the passphrase only, and a passphrase can be ground.
 
@@ -72,7 +76,7 @@ Rejected: moving every store to it on upgrade. It changes how a copy is opened, 
 
 Cost: on the Mac itself the store key still sits under a P-256 Enclave wrap. macOS 26 has ML-KEM keys in the Secure Enclave, and a wrap that uses one is not built.
 
-Cost: a store bound to a second Mac is refused. The other Mac pins the old key and would refuse the new one as a planted wrap.
+Cost: only one machine may be using the store. Another one pins the old key and refuses the new one as a planted wrap, and it would keep writing files under the old key that the rekeyed Mac cannot open. `rekey` refuses when it finds another Mac's Enclave wrap, and it cannot find a machine that opens the copy with a passphrase or a YubiKey.
 
 Cost: a copy made before the rekey opens with the old key for as long as it exists.
 
