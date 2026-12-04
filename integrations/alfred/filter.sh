@@ -20,7 +20,9 @@ items=""
 while IFS= read -r name; do
   [ -n "$name" ] || continue
   n=$(quote "$name")
-  items+="${items:+,}{\"uid\":$n,\"title\":$n,\"arg\":$n,\"autocomplete\":$n,"
+  # Alfred matches from the start of a word and reads apps/cryptomator as one word, so separators become spaces
+  m=$(quote "$name ${name//[\/._-]/ }")
+  items+="${items:+,}{\"uid\":$n,\"title\":$n,\"arg\":$n,\"autocomplete\":$n,\"match\":$m,"
   items+="\"subtitle\":\"⏎ shows its fields, ⌘⏎ copies the password\","
   items+="\"mods\":{\"cmd\":{\"arg\":$n,\"subtitle\":\"Copy the password\"}}}"
 done <<<"${names:-}"
