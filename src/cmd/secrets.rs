@@ -178,7 +178,8 @@ pub(crate) fn get_encrypted(store: &Store, name: &str) -> Result<()> {
 
 #[cfg(feature = "host")]
 pub(crate) fn copy(store: &Store, name: &str, field: Option<&str>, clear: u64) -> Result<()> {
-    let value = read_field(store, name, field)?;
+    // The clipboard is pasted into one box, so the password goes alone and the fields stay behind
+    let value = read_secret_field(store, name, field.unwrap_or(store::MAIN))?;
     se::clip(&value, clear)?;
     eprintln!("copied {name} to the clipboard, clears in {clear}s");
     Ok(())
