@@ -600,6 +600,83 @@ passbox machine add
 
 Rejected: backing up the Enclave key itself. It cannot be exported, which is the property that makes a stolen copy of the store useless.
 
+### A post-quantum store key
+
+A store key is X25519 unless you ask for the other kind, age's hybrid of ML-KEM-768 and X25519. A file under the hybrid key opens only if both are broken. It is opt-in, and a store of either kind keeps working.
+
+```bash
+passbox init --post-quantum    # a new store
+passbox rekey                  # an existing store
+```
+
+#### Rekey a store, step by step
+
+1. Stop using the store on every other machine. Any machine that opens it refuses it after the rekey, a client that opens a copy with the passphrase included. `rekey` refuses when it sees another Mac's Enclave wrap, and it cannot see a machine that has none.
+2. Let no other passbox command sit waiting at a prompt.
+3. Copy the store to a folder outside it and outside the sync folder, and check the copy opens. The rekey keeps the old store as well, and this copy does not depend on the rekey going right.
+
+   ```bash
+   rsync -a --exclude '*.sock' ~/.passbox/ ~/passbox-before-rekey/
+   PASSBOX_DIR=~/passbox-before-rekey passbox ls
+   ```
+
+4. If sync is on, run `passbox sync` and check it reports no error, so the pull before the rekey brings in nothing unexpected.
+5. If sync is on, have a recovery passphrase ready. A store that syncs with a YubiKey alone is asked for a new one, since its YubiKey wrap stops travelling.
+6. If a YubiKey holds the store, check that `age-plugin-yubikey` is installed. The rekey wraps the new key to the same tokens, so none is added again.
+7. Run `passbox rekey` and answer [what it asks](#what-it-asks).
+8. Check the count it printed against `passbox ls`, and read a few secrets.
+9. Run `passbox phone add` again if a phone was enrolled. Its wrap held the old key.
+10. Expect one prompt each for a project, a plugin window and an SSH window you had approved. Those approvals were signed under the old key.
+11. Keep `~/.passbox/classic/<time>/` and your own copy through a few days of normal use, then trash both. Each still opens with the old key.
+12. Change the secrets that matter. A copy made before the rekey still opens with the old key, whether that is the sync folder's history, a git remote or a backup.
+13. To use the store on another machine again, move that machine's `~/.passbox` away and set it up from the copy, as in [Recovering on a replacement Mac](#recovering-on-a-replacement-mac).
+
+#### What it asks
+
+1. `Go ahead? [y/N]`.
+2. Your fingerprint, or the passphrase on a store with no Enclave wrap.
+3. The recovery passphrase, when the store has one or needs one. An existing passphrase is checked against the old wrap before anything is written.
+4. Whether the listed YubiKeys are all yours, when the list carries no seal.
+5. Your fingerprint once more, to check that the new Enclave wrap opens.
+
+The first four come before any file is written. The last comes after the new store is staged and before the live one is touched.
+
+#### What it does
+
+When sync copies to a directory, `rekey` first brings in what the copy holds, so a newer write there is not lost.
+
+It then writes every secret, version, tombstone and audit line again under a new key, in `~/.passbox/rekey/`. Before it touches the live store it opens each new secret and version and compares it with the old one, opens the new passphrase and Enclave wraps, and checks that the live store did not change while it worked. A check that fails stops the rekey with nothing changed, and what it staged is removed. Then it swaps the two stores with renames, and the one it replaced goes to `~/.passbox/classic/<time>/`. Only one rekey runs on a store at a time.
+
+It then prints how many secrets, versions and tombstones it carried, and the new public key. If sync copies to a directory, the copy is updated in the same run, and the Enclave and YubiKey wraps it held are removed from it.
+
+#### If it is cut off
+
+A rekey cut off before the swap has changed nothing, and running it again starts over. One cut off during the swap leaves the store between two keys, and every other command, `sync` and `init` included, refuses and names `passbox rekey`. Run it again and it finishes the swap.
+
+A command that had unlocked before the rekey and writes after it, such as an `add --replace` left waiting for its value, refuses and asks to be run again.
+
+If another machine still writes under the old key, `sync` leaves its files in the copy, says how many, and pulls none of them.
+
+#### Reading the old store
+
+The folder in `classic/` is a whole store. Point passbox at it to read from it:
+
+```bash
+PASSBOX_DIR=~/.passbox/classic/<time> passbox ls
+```
+
+It holds what the store held at the moment of the rekey, and nothing added since.
+
+#### Where the wraps go
+
+A P-256 key opens the Secure Enclave wrap and the YubiKey wrap. In a copy of a hybrid store they would be the weak way in, so both live in `~/.passbox/wraps-local/`, which never syncs. A copy opens with the recovery passphrase only, and so does a replacement Mac.
+
+#### What it costs
+
+- A secret file grows by about 1.4 KB and an audit line by about 2.8 KB. The store's public key goes from 62 characters to 1,959.
+- A copy can be opened by grinding the passphrase, where a YubiKey wrap had nothing to grind.
+- Reading a secret file by hand needs an `age` that knows the hybrid recipient. Version 1.3.2 opens one.
+
 ## Unattended
 
 A daemon cannot answer a fingerprint prompt at 3am, so the goal is that it never has to read passbox at all after it starts.
@@ -780,6 +857,9 @@ passbox restore github/token --index 0  # put the newest one back
   wraps/yubikey.recipients  the YubiKey recipients that wrap holds
   wraps/se-<host>.json      the store key under that Mac's Secure Enclave
   wraps/phone-<host>.json   the store key under an enrolled iPhone's Secure Enclave, never synced
+  wraps-local/              the Enclave and YubiKey wraps of a post-quantum store, never synced
+  classic/<time>/           the store a rekey replaced, never synced
+  rekey/                    a rekey in progress, never synced
   audit-<host>.log          one encrypted record per line
   grants-<host>.age         project approvals, never synced
   config.toml               where sync copies to, the plugin and SSH windows and the phone delay, never synced
@@ -906,7 +986,7 @@ The parts that came from elsewhere carry other people's review. age and scrypt c
 What is ours is the composition, and these are the checks on it:
 
 - A second implementation, Python's `cryptography`, opens what CryptoKit sealed. Two libraries agreeing is the evidence the construction is standard rather than something invented here. It also checks that a stranger's key, a flipped tag byte and a swapped ephemeral key are all refused, and that no ephemeral key repeats. Run it with `uv run --with cryptography tests/ecies.py <path-to-passbox-se>`.
-- The reference `age` CLI opens the secret files, so the store is standard age and stays readable with off the shelf tools if passbox goes away.
+- The reference `age` CLI opens the secret files, so the store is standard age and stays readable with off the shelf tools if passbox goes away. Version 1.3.2 opens a post-quantum store's files and its passphrase wrap.
 - Tampered and truncated files are refused: secrets, the recovery wrap, audit records, and grants, which fail closed to no grants at all.
 - The base64 the helper is fed matches the RFC 4648 vectors.
 

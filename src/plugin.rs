@@ -5,10 +5,10 @@ names a command template. The broker prompts and audits a call; the caller runs 
 it keeps the caller's GUI session and the broker never drives an app itself. A plugin with `stdin`
 is the exception: it reads a secret, so it runs only inside the broker and only as its bundled copy. */
 
+use crate::crypto::StoreKey;
 use crate::project::{self, Approval, MAX_GRANT_SECS, approve_at, approved_at, duration, span};
 use crate::store::{Store, hostname};
 use crate::sync;
-use age::x25519;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -546,7 +546,7 @@ pub(crate) fn approved(store: &Store) -> Option<Approval> {
     approved_at(&approval_path(store))
 }
 
-pub(crate) fn approve(store: &Store, key: &x25519::Identity, hash: &str) -> Result<()> {
+pub(crate) fn approve(store: &Store, key: &StoreKey, hash: &str) -> Result<()> {
     approve_at(&approval_path(store), "plugin", key, hash)
 }
 

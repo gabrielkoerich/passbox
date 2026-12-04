@@ -6,12 +6,12 @@ use crate::broker::ssh;
 use crate::broker::sshkey;
 #[cfg(feature = "host")]
 use crate::crypto;
+use crate::crypto::StoreKey;
 #[cfg(feature = "host")]
 use crate::se;
 use crate::store::{self, Secret, Store};
 use crate::{agent, broker, brokered, read_secret, read_secret_field, unlock};
 use crate::{agent_list_names, held_token};
-use age::x25519;
 use anyhow::{Context, Result, bail};
 use std::io::{IsTerminal, Read, Write};
 
@@ -288,7 +288,7 @@ pub(crate) fn rm(store: &Store, names: &[String]) -> Result<()> {
 }
 
 /// The secret is already written, so a failed rebuild warns rather than fails the command
-fn offer_ssh_keys(store: &Store, key: &x25519::Identity) {
+fn offer_ssh_keys(store: &Store, key: &StoreKey) {
     #[cfg(feature = "host")]
     if let Err(e) = ssh::rebuild(store, key) {
         eprintln!("could not refresh the SSH keys: {e:#}");
@@ -304,12 +304,7 @@ pub(crate) fn restore(store: &Store, name: &str, index: Option<usize>) -> Result
     Ok(())
 }
 
-fn restore_version(
-    store: &Store,
-    key: &x25519::Identity,
-    name: &str,
-    index: Option<usize>,
-) -> Result<()> {
+fn restore_version(store: &Store, key: &StoreKey, name: &str, index: Option<usize>) -> Result<()> {
     let id = match store.find(name, key)? {
         Some((id, _)) => id,
         None => find_deleted(store, name, key)?,
@@ -347,7 +342,7 @@ fn restore_version(
 }
 
 /// A deleted secret is hidden from `ids`, so look through tombstoned files and then versions.
-fn find_deleted(store: &Store, name: &str, key: &x25519::Identity) -> Result<String> {
+fn find_deleted(store: &Store, name: &str, key: &StoreKey) -> Result<String> {
     for id in store.ids_with_files()? {
         if let Ok(secret) = store.load(&id, key)
             && secret.name == name

@@ -24,7 +24,7 @@ mod yubikey;
 pub(crate) use cmd::exec::run_child;
 pub(crate) use credentials::{held_token, without_credentials};
 
-use age::x25519;
+use crate::crypto::StoreKey;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use cmd::exec::exec;
@@ -39,7 +39,7 @@ use cmd::secrets::audit;
 use cmd::secrets::{
     Existing, Input, Notes, add, copy, get, get_encrypted, grant, list_fields, ls, restore, rm,
 };
-use cmd::setup::init;
+use cmd::setup::{PostQuantum, init, rekey};
 #[cfg(feature = "host")]
 use cmd::setup::{enable_sync, machine_add, run_sync, yubikey_add};
 use cmd::{mcp, skill};
@@ -88,7 +88,13 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Create the store, bound to this Mac's Secure Enclave and nothing else
-    Init,
+    Init {
+        /// Use a post-quantum store key, ML-KEM-768 with X25519, at the cost of larger files
+        #[arg(long)]
+        post_quantum: bool,
+    },
+    /// Replace the store key with a post-quantum one and write every secret again under it
+    Rekey,
     /// Add a secret, reading the value from stdin or a prompt. An existing name is refused
     Add(AddArgs),
     /// Print a secret
@@ -340,6 +346,15 @@ fn set_aside_git_files(store: &Store) -> Result<()> {
     Ok(())
 }
 
+/// A swap that was cut off leaves the store between two keys, so only `rekey` may touch it
+fn open_store(command: &Command) -> Result<Store> {
+    let store = Store::open()?;
+    if !matches!(command, Command::Rekey) {
+        store.refuse_mid_rekey()?;
+    }
+    Ok(store)
+}
+
 fn run() -> Result<()> {
     let cli = Cli::parse();
     if let Command::Skill { action } = cli.command {
@@ -348,12 +363,13 @@ fn run() -> Result<()> {
             SkillAction::Check { dir } => skill::check(dir),
         };
     }
-    let store = Store::open()?;
+    let store = open_store(&cli.command)?;
     store.remove_name_index()?;
     set_aside_git_files(&store)?;
 
     match cli.command {
-        Command::Init => init(&store),
+        Command::Init { post_quantum } => init(&store, post_quantum.then_some(PostQuantum)),
+        Command::Rekey => rekey(&store),
         Command::Add(args) => add(&store, &args.name, args.input(), args.existing())
             .inspect(|()| written(&store, "add a secret")),
         Command::Get {
@@ -502,7 +518,7 @@ fn headless() -> bool {
     held_passphrase().is_some()
 }
 
-fn unlock(store: &Store, reason: &str) -> Result<x25519::Identity> {
+fn unlock(store: &Store, reason: &str) -> Result<StoreKey> {
     #[cfg(feature = "host")]
     if !headless() && store.has_se_wrap() {
         return store.unlock_with_se(reason);

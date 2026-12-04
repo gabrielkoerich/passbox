@@ -1,6 +1,7 @@
 //! Copying the store to a directory or a git remote.
 
 use super::*;
+#[expect(deprecated, reason = "the store under attack here is a classic one")]
 use age::x25519::Recipient;
 
 /// Sync is off until asked for, so a fresh store holds nothing an offline attacker could grind
@@ -47,6 +48,7 @@ write the backup swaps wraps/recipient for their own key and plants a secret und
 Before the store signed its files, the next write was encrypted to their key and the planted value
 could win the name. Now the swap is undone and the planted file ignored */
 #[test]
+#[expect(deprecated, reason = "the store under attack here is a classic one")]
 fn a_backup_that_swaps_the_recipient_and_plants_a_secret_gets_nothing() {
     let remote = tempfile::tempdir().unwrap();
     let cli = Cli::new();

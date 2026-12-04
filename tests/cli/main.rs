@@ -12,6 +12,7 @@ mod client;
 mod import;
 mod phone;
 mod plugins;
+mod rekey;
 mod secrets;
 mod ssh;
 mod sync;

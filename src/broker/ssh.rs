@@ -1,10 +1,10 @@
 //! The SSH agent protocol, and which secrets it offers. The broker owns the socket and the prompt
 
 use super::sshkey::{HEADER, parse};
+use crate::crypto::StoreKey;
 use crate::project::{self, MAX_GRANT_SECS, duration, span};
 use crate::store::{self, Store};
 use crate::sync;
-use age::x25519;
 use anyhow::{Context, Result, bail};
 use ssh_key::{HashAlg, PrivateKey, PublicKey, Signature};
 use std::collections::BTreeMap;
@@ -25,7 +25,7 @@ const MAX_BINDS: usize = 16;
 /// Far above any real request, so a bad length cannot make the broker allocate gigabytes
 const MAX_MESSAGE: usize = 256 * 1024;
 /// Every SSH key in the store, with the name it is stored under
-pub(crate) fn keys(store: &Store, key: &x25519::Identity) -> Result<Vec<(String, PrivateKey)>> {
+pub(crate) fn keys(store: &Store, key: &StoreKey) -> Result<Vec<(String, PrivateKey)>> {
     let mut out = Vec::new();
     // A file that is not signed is skipped, so a key planted in a synced copy is never offered
     for (_, secret) in store.secrets(key)? {
@@ -45,7 +45,7 @@ pub(crate) fn refresh(store: &Store, keys: &[(String, PrivateKey)]) -> Result<()
     write(store, keys.iter().map(|(_, k)| k.public_key().clone()))
 }
 
-pub(crate) fn rebuild(store: &Store, key: &x25519::Identity) -> Result<()> {
+pub(crate) fn rebuild(store: &Store, key: &StoreKey) -> Result<()> {
     refresh(store, &keys(store, key)?)
 }
 
@@ -256,7 +256,7 @@ pub(crate) fn approved(store: &Store) -> Option<project::Approval> {
     project::approved_at(&store.ssh_approval_path())
 }
 
-pub(crate) fn approve(store: &Store, key: &x25519::Identity, hash: &str) -> Result<()> {
+pub(crate) fn approve(store: &Store, key: &StoreKey, hash: &str) -> Result<()> {
     project::approve_at(&store.ssh_approval_path(), "ssh", key, hash)
 }
 
@@ -1024,7 +1024,7 @@ mod tests {
         let store = Store {
             dir: tmp.path().to_path_buf(),
         };
-        let key = x25519::Identity::generate();
+        let key = StoreKey::generate();
         plugin::approve(&store, &key, "h").unwrap();
         std::fs::copy(plugin::approval_path(&store), store.ssh_approval_path()).unwrap();
         let copied = approved(&store).unwrap();

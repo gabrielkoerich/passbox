@@ -28,7 +28,7 @@ Cost: listing names decrypts every file. At a few hundred secrets that is millis
 
 ## One store key, several wraps
 
-One age x25519 key encrypts every secret. It is never written unwrapped. Three kinds of wrap open it: one Secure Enclave key per machine, a YubiKey, and a recovery passphrase. The last two exist only once sync is on. A fourth is optional and stays on the Mac that made it: the same key under an enrolled iPhone's Secure Enclave, see [A phone as a second approver](#a-phone-as-a-second-approver).
+One age key encrypts every secret, X25519 unless the owner asked for [the post-quantum hybrid](#a-post-quantum-store-key-is-opt-in). It is never written unwrapped. Three kinds of wrap open it: one Secure Enclave key per machine, a YubiKey, and a recovery passphrase. The last two exist only once sync is on. A fourth is optional and stays on the Mac that made it: the same key under an enrolled iPhone's Secure Enclave, see [A phone as a second approver](#a-phone-as-a-second-approver).
 
 ## Sync is off, and the passphrase comes with it
 
@@ -49,6 +49,44 @@ Rejected: the age plugin protocol. With wraps the Enclave key never appears as a
 Cost: one key opens everything, so the Touch ID prompt is the gate on a read, not the key. Cost: adding a Mac needs the YubiKey or the recovery passphrase once.
 
 The public key sits in the clear at `wraps/recipient`. Writing a secret therefore needs no unlock and raises no prompt. Reading is what costs a prompt.
+
+## A post-quantum store key is opt-in
+
+`init --post-quantum` and `rekey` give a store age's hybrid key, ML-KEM-768 with X25519. A file under it opens only if both are broken.
+
+Rejected: making it the default. The `age` release that carries it was two days old when this was written, and a hybrid secret file is about 1.4 KB larger.
+
+Rejected: moving every store to it on upgrade. It changes how a copy is opened, and that is the owner's choice.
+
+**Both kinds stay.** `StoreKey` holds either, and the key's own text says which. A classic store is still made, opened and written, and `crypto::key` is the one module that allows what `age` deprecates.
+
+**A rekey stages, checks and swaps.** It writes the whole store under the new key in `rekey/`, opens every staged secret and version with the new key and compares it with the live one, checks each tombstone's seal, opens the new passphrase and Enclave wraps, then swaps by rename. The YubiKey wrap is not opened, since that needs a touch. The store it replaced goes to `classic/<time>/`. Rejected: writing in place, as the first seal does. A run cut off there leaves files under two keys and wraps for one. Cost: the store is on disk twice until the owner trashes `classic/`.
+
+**A swap that was cut off is finished by running `rekey` again.** `rekey/ready` marks a staged store that passed its check. While it exists every other command refuses, `sync` and `init` included, since either would rebuild a folder the swap had moved away. Rejected: finishing it on the next unlock, which would move the store in the middle of a read.
+
+**One rekey at a time.** `rekey` holds a lock on `rekey.lock` for its whole run. Rejected: no lock, since the message a refused command prints names `passbox rekey`, and a second one would run the swap or clear `rekey/` under the first.
+
+**`ready` lists what the swap must find, and whether each folder replaces one.** Where a folder's swap stands is read from where the folder is: staged, live or kept. Rejected: a progress file written after each rename, which a crash between the rename and the write left one step behind, so the next run took a finished folder for a lost one. A listed folder that is in none of the places a swap leaves it means the staged store was damaged. With nothing moved the rekey is dropped. Otherwise it stops and names `classic/<time>/`, since swapping the rest in would leave secrets under one key and wraps for the other. Cost: that last state needs a person to move folders back.
+
+**A key from before the rekey writes nothing.** `put` and `delete` compare the key they are given with the pin. Rejected: trusting the caller, which let a command that unlocked first and wrote later store a value only the old key opens.
+
+**A hybrid store pulls no secret file under another key.** A directory sync reads the header of each incoming secret file and leaves a classic one in the copy, with a count. Rejected: pulling it and letting the read fail, which also replaced a readable value with an unreadable one. Cost: an rclone copy is not filtered.
+
+**A write during a rekey stops it.** There is no store lock, so `begin_rekey` records a hash of every file under `store/`. `commit_rekey` puts `rekey/checking` down, which makes every other passbox refuse to write, compares the hashes again, and only then writes `ready`. Rejected: comparing without the marker, which leaves a gap for a delete to land in and be undone by the swap.
+
+**The copy comes in before the rewrite.** A rekey gives every file a new modification time, and sync lets the newest win, so a directory copy is pulled first. Cost: an rclone or git copy is not, and the owner is told to sync.
+
+**P-256 wraps leave the copy.** The Enclave wrap and the YubiKey wrap each sit beside the public key that opens them. In a copy of a hybrid store they would be the weak way in, so a hybrid store keeps them in `wraps-local/`, which never syncs, and a directory sync removes the ones a copy still holds. Rejected: syncing them as a classic store does, which leaves a copy no stronger than P-256. Cost: a copy opens with the passphrase only, and a passphrase can be ground.
+
+**The old key's approvals go with it.** Project grants, plugin windows and SSH windows are signed under the store key, and the phone's wrap holds it. A rekey sets them aside and each is asked for again. Rejected: signing them again under the new key, which carries an approval across without asking.
+
+**The broker drops a key the store no longer names.** It compares its cached key with the recipient before each use, so a rekey needs no restart.
+
+Cost: on the Mac itself the store key still sits under a P-256 Enclave wrap. macOS 26 has ML-KEM keys in the Secure Enclave, and a wrap that uses one is not built.
+
+Cost: only one machine may be using the store. Another one pins the old key and refuses the new one as a planted wrap, and it would keep writing files under the old key that the rekeyed Mac cannot open. `rekey` refuses when it finds another Mac's Enclave wrap, and it cannot find a machine that opens the copy with a passphrase or a YubiKey.
+
+Cost: a copy made before the rekey opens with the old key for as long as it exists.
 
 ## The prompt
 
