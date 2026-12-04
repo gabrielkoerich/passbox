@@ -101,10 +101,11 @@ enum Command {
         #[arg(long, conflicts_with = "field")]
         encrypt: bool,
     },
-    /// Copy a secret to the clipboard, which clears after a few seconds and skips clipboard history
+    /// Copy a password to the clipboard, or a note whole. It clears after a few seconds and skips
+    /// clipboard history
     Copy {
         name: String,
-        /// One field of a multi-line entry, such as `username`
+        /// Another field of a multi-line entry, such as `username`
         #[arg(long)]
         field: Option<String>,
         /// Seconds before the clipboard is cleared, at most a minute so a secret never lingers there

@@ -1075,8 +1075,12 @@ impl Secret {
         Ok(names)
     }
 
-    /// One field, and none from a note, which is one text
+    /// One field, and none from a note, which is one text and is read whole as `MAIN`
     pub(crate) fn field(&self, want: &str) -> Result<String> {
+        if self.blob && want == MAIN {
+            return Ok(self.value.clone());
+        }
+
         if self.blob {
             bail!(
                 "{} is a note, which has no fields, read it without --field",
@@ -1147,8 +1151,13 @@ pub(crate) fn field_line(key: &str, value: &str) -> String {
     format!("{key}: |\n{}", body.join("\n"))
 }
 
+/// What `copy` takes with no `--field`: the password, or a note whole. A key ends at the first
+/// colon, so no field an entry holds has this name
+pub(crate) const MAIN: &str = ":main";
+
 /// One field of a value, where an empty first line is no password
 pub(crate) fn pick(name: &str, value: &str, want: &str) -> Result<String> {
+    let want = if want == MAIN { "password" } else { want };
     if want == "password" && value.lines().next().is_none_or(str::is_empty) {
         bail!("{name} has no password, read one of its fields with --field");
     }
@@ -1192,6 +1201,20 @@ fn looks_like_a_label(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn main_is_the_password_of_an_entry_and_the_whole_of_a_note() {
+        let mut entry = secret("db/prod", "pw\nusername: gb\n:main: x");
+        assert_eq!(entry.field(MAIN).unwrap(), "pw");
+
+        entry.blob = true;
+        assert_eq!(entry.field(MAIN).unwrap(), "pw\nusername: gb\n:main: x");
+        assert!(entry.field("password").is_err());
+
+        let none = secret("bank/main", "\nbank: itau");
+        let err = none.field(MAIN).unwrap_err().to_string();
+        assert!(err.contains("bank/main has no password"), "{err}");
+    }
 
     #[test]
     fn labels_follow_the_order_written_and_skip_an_empty_password() {

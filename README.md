@@ -66,7 +66,7 @@ passbox copy github/token     # to the clipboard, cleared after 20 seconds
 
 ### Alfred
 
-The [Alfred workflow](integrations/alfred) copies a secret through `passbox copy`. Type `pbx`, press `⏎` and touch the sensor. Alfred reopens with your names: pick one, then press `⏎` to copy the password or `⌘⏎` to copy the username. It needs the Powerpack.
+The [Alfred workflow](integrations/alfred) copies a secret through `passbox copy`. Type `pbx`, press `⏎` and touch the sensor. Alfred reopens with your names: pick one, then press `⌘⏎` to copy the password or `⏎` to list its fields and copy one. It needs the Powerpack.
 
 ```bash
 curl -fsSLO https://github.com/gabrielkoerich/passbox/releases/latest/download/passbox.alfredworkflow
@@ -835,13 +835,14 @@ license key: |
 ```bash
 passbox get db/prod                   # the whole thing
 passbox get db/prod --field username  # just that one
+passbox copy db/prod                  # the password alone, to the clipboard
 passbox copy db/prod --field username # that one, to the clipboard
 passbox fields db/prod                # the field names, such as password, username, url, and none for a note
 ```
 
 At a terminal, `passbox add db/prod --field username --field url` asks for the password hidden and twice, as usual, then asks for each field by name. `-m` then reads more fields and notes one per line until an empty line. Field values and notes show as you type. Without either, `add` asks for the password alone. Piped input is stored whole.
 
-Reading one field hands a caller the password without the note beside it. The broker cuts the field out, so the rest of the entry never leaves it. A note is one text and has no fields, so `--field` on a note is refused.
+Reading one field hands a caller the password without the note beside it. The broker cuts the field out, so the rest of the entry never leaves it. A note is one text and has no fields, so `--field` on a note is refused and `copy` takes it whole. `copy` on an entry with fields and no password is refused, so name the field.
 
 ### Whole text: certificates, JSON keys, recovery codes
 
