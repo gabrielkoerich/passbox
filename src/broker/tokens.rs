@@ -308,6 +308,30 @@ mod tests {
         assert!(mint(&tokens, "child", &["w/b"], 0, 1_500).is_none());
     }
 
+    /// A plain `copy` under a token asks for `MAIN`, and the token remembers which names are notes
+    #[test]
+    fn a_token_and_its_child_read_the_password_of_an_entry_and_a_note_whole() {
+        let mut parent = grant_of(&[("w/a", "pw\nuser: gb"), ("w/note", "wifi\npass: abc")], 0);
+        parent.expires = store::now() + 60;
+        parent.notes.insert("w/note".to_string());
+        let both = ["w/a".to_string(), "w/note".to_string()];
+        let mut tokens = HashMap::from([("parent".to_string(), parent)]);
+        let child = delegate(&tokens, "parent", &both, 0, store::now()).unwrap();
+        tokens.insert("child".to_string(), child.unwrap());
+
+        let tokens: Tokens = std::sync::Arc::new(std::sync::Mutex::new(tokens));
+        let store = Store {
+            dir: std::env::temp_dir(),
+        };
+        for token in ["parent", "child"] {
+            let (entry, _) = token_value(&tokens, &store, token, "w/a").unwrap();
+            assert_eq!(entry.field(store::MAIN).unwrap(), "pw");
+            let (note, _) = token_value(&tokens, &store, token, "w/note").unwrap();
+            assert_eq!(note.field(store::MAIN).unwrap(), "wifi\npass: abc");
+            assert!(note.field("password").is_err());
+        }
+    }
+
     #[test]
     fn a_grant_mints_at_most_its_cap_of_live_children() {
         let mut tokens = HashMap::new();
