@@ -842,7 +842,7 @@ passbox fields db/prod                # the field names, such as password, usern
 
 At a terminal, `passbox add db/prod --field username --field url` asks for the password hidden and twice, as usual, then asks for each field by name. `-m` then reads more fields and notes one per line until an empty line. Field values and notes show as you type. Without either, `add` asks for the password alone. Piped input is stored whole.
 
-Reading one field hands a caller the password without the note beside it. The broker cuts the field out, so the rest of the entry never leaves it. A note is one text and has no fields, so `--field` on a note is refused and `copy` takes it whole. `copy` on an entry with fields and no password is refused, so name the field.
+Reading one field hands a caller the password without the note beside it. The broker cuts the field out, so the rest of the entry never leaves it. A note is one text and has no fields, so `--field` on a note is refused and `copy` takes it whole. `copy` also takes whole a text of several lines with no field, such as a key that `import pass` brought in. `copy` on an entry with fields and no password is refused, so name the field.
 
 ### Whole text: certificates, JSON keys, recovery codes
 

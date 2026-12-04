@@ -73,6 +73,13 @@ fn copy_puts_the_value_on_the_clipboard() {
     cli.run(&["copy", "notes/wifi", "--clear", "60"], None)
         .unwrap();
     assert_eq!(board(), "home\npass: abc");
+
+    // So is a text with lines and no field, which a pass import does not mark as a note
+    cli.run(&["add", "codes/backup"], Some("1111\n2222"))
+        .unwrap();
+    cli.run(&["copy", "codes/backup", "--clear", "60"], None)
+        .unwrap();
+    assert_eq!(board(), "1111\n2222");
 }
 
 /* A 1Password note with fields and no password imports with an empty first line. Asking for its
@@ -85,6 +92,10 @@ fn an_entry_with_no_password_says_so() {
     let err = cli
         .run(&["copy", "bank/main", "--field", "password"], None)
         .unwrap_err();
+    assert!(err.contains("bank/main has no password"), "{err}");
+
+    // With no field copy asks for the password too, and never falls back to the whole entry
+    let err = cli.run(&["copy", "bank/main"], None).unwrap_err();
     assert!(err.contains("bank/main has no password"), "{err}");
 }
 

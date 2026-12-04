@@ -158,6 +158,7 @@ jobs:
           names=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["alfredworkflow"]["variables"]["names"])' "$RUNNER_TEMP/list.json")
           names="$names" ./filter.sh > "$RUNNER_TEMP/alfred.json"
           python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert sorted(i["title"] for i in d["items"]) == ["db/password", "github/token"], d' "$RUNNER_TEMP/alfred.json"
+          python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert sorted(i["match"] for i in d["items"]) == ["db/password db password", "github/token github token"], d' "$RUNNER_TEMP/alfred.json"
           error="denied" ./filter.sh | grep -q '"passbox ls failed"'
           # fields.sh hands one name's field names to pick.sh the same way, and no value travels
           PASSBOX="$(command -v passbox)" ./fields.sh github/token > "$RUNNER_TEMP/fields.json"
