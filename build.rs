@@ -58,6 +58,8 @@ fn main() {
         .args(["-O", "-target", &format!("{arch}-apple-macosx13.0"), "-o"])
         .arg(&out)
         .arg("swift/passbox-se.swift")
+        // A CPATH that names another SDK's headers makes swiftc load every system module twice
+        .env_remove("CPATH")
         .status()
         .expect("swiftc is missing, install the Command Line Tools");
 
