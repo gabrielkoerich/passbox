@@ -73,6 +73,13 @@ curl -fsSLO https://github.com/gabrielkoerich/passbox/releases/latest/download/p
 open passbox.alfredworkflow
 ```
 
+On Alfred 6, the [Alfred 6 workflow](integrations/alfred6) does the same in a window that stays open through the Touch ID prompt, so Alfred does not close and reopen. It replaces the workflow above when you import it:
+
+```bash
+curl -fsSLO https://github.com/gabrielkoerich/passbox/releases/latest/download/passbox-alfred6.alfredworkflow
+open passbox-alfred6.alfredworkflow
+```
+
 ### Mac app
 
 The [menu-bar app](app) opens a search panel on `⌘⇧Space`. `⏎` copies the password and `⌘⏎` the username, through `passbox copy`. It lists the names once and keeps them in memory, so later searches need no fingerprint. It needs macOS 14 and builds with the Command Line Tools alone:

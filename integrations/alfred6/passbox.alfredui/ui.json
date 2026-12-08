@@ -1,0 +1,319 @@
+{
+  "bundleid": "com.gabrielkoerich.passbox.alfredui",
+  "iconpath": "../icon.png",
+  "variablesconfig": {
+    "PASSBOX": {
+      "src": "variable",
+      "scriptenv": true,
+      "default": "/opt/homebrew/bin/passbox"
+    },
+    "names": {
+      "scriptenv": true,
+      "default": ""
+    },
+    "mode": {
+      "scriptenv": true,
+      "default": "names"
+    },
+    "length": {
+      "src": "variable",
+      "scriptenv": true,
+      "default": 24
+    },
+    "target": {
+      "default": ""
+    }
+  },
+  "window": {
+    "title": "passbox",
+    "size": {
+      "width": 640,
+      "height": 440
+    },
+    "minsize": {
+      "width": 420,
+      "height": 240
+    },
+    "padding": 8,
+    "fullscreenable": false,
+    "frameautosave": true,
+    "root": {
+      "type": "view",
+      "layout": "border",
+      "spacing": 8,
+      "events": [
+        {
+          "triggers": "launched",
+          "action": {
+            "type": "script",
+            "src": "scripts/names.sh",
+            "async": true
+          }
+        }
+      ],
+      "shortcuts": [
+        {
+          "shortcut": "↑",
+          "action": {
+            "type": "function",
+            "src": "list",
+            "args": "selectprevious"
+          }
+        },
+        {
+          "shortcut": "↓",
+          "action": {
+            "type": "function",
+            "src": "list",
+            "args": "selectnext"
+          }
+        },
+        {
+          "shortcut": "⌘↩",
+          "action": {
+            "type": "script",
+            "src": "scripts/act.sh",
+            "async": true,
+            "args": [
+              "password",
+              "{value:list.selected.kind}",
+              "{value:list.selected.name}",
+              "{value:list.selected.field}"
+            ]
+          }
+        },
+        {
+          "shortcut": "⎋",
+          "action": {
+            "type": "script",
+            "src": "scripts/names.sh",
+            "args": "back"
+          }
+        },
+        {
+          "shortcut": "⌘R",
+          "action": {
+            "type": "script",
+            "src": "scripts/names.sh",
+            "async": true
+          }
+        },
+        {
+          "shortcut": "⌘N",
+          "action": {
+            "type": "json",
+            "src": "components/new_sheet.json"
+          }
+        },
+        {
+          "shortcut": "⌘⌫",
+          "action": {
+            "type": "json",
+            "variables": {
+              "target": "{value:list.selected.name}"
+            },
+            "src": "components/delete_sheet.json"
+          }
+        }
+      ],
+      "components": [
+        {
+          "constraints": {
+            "region": "top"
+          },
+          "type": "view",
+          "layout": "border",
+          "padding": 8,
+          "background": "#00000033",
+          "cornerradius": 8,
+          "components": [
+            {
+              "constraints": {
+                "region": "centre"
+              },
+              "id": "searchField",
+              "type": "textfield",
+              "placeholder": "Search secrets",
+              "bordered": false,
+              "background": null,
+              "focus": true,
+              "focusring": false,
+              "font": {
+                "size": 18
+              },
+              "events": [
+                {
+                  "triggers": "changed",
+                  "action": {
+                    "type": "function",
+                    "src": "list",
+                    "args": "filterdata"
+                  }
+                },
+                {
+                  "triggers": "actioned",
+                  "action": {
+                    "type": "script",
+                    "src": "scripts/act.sh",
+                    "async": true,
+                    "args": [
+                      "open",
+                      "{value:list.selected.kind}",
+                      "{value:list.selected.name}",
+                      "{value:list.selected.field}"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "constraints": {
+            "region": "centre"
+          },
+          "id": "list",
+          "type": "dataview",
+          "placeholder": "Touch ID to list your secrets",
+          "behaviour": {
+            "selection": {
+              "wrap": "vertical"
+            }
+          },
+          "events": [
+            {
+              "triggers": "doubleclicked",
+              "action": {
+                "type": "script",
+                "src": "scripts/act.sh",
+                "async": true,
+                "args": [
+                  "open",
+                  "{value:self.selected.kind}",
+                  "{value:self.selected.name}",
+                  "{value:self.selected.field}"
+                ]
+              }
+            }
+          ],
+          "cell": {
+            "height": 36,
+            "init": {
+              "row.background": null,
+              "title.colour": "labelColor",
+              "hint.colour": "secondaryLabelColor"
+            },
+            "selected": {
+              "row.background": "alfredSelectedResultBackgroundColor",
+              "title.colour": "alfredSelectedResultTextColor",
+              "hint.colour": "alfredSelectedResultTextColor"
+            },
+            "root": {
+              "id": "row",
+              "type": "view",
+              "layout": "border",
+              "padding": 8,
+              "cornerradius": 8,
+              "components": [
+                {
+                  "constraints": {
+                    "region": "centre"
+                  },
+                  "id": "title",
+                  "type": "label",
+                  "font": {
+                    "size": 16
+                  }
+                },
+                {
+                  "constraints": {
+                    "region": "right"
+                  },
+                  "id": "hint",
+                  "type": "label",
+                  "font": {
+                    "size": 12
+                  }
+                }
+              ],
+              "menu": [
+                {
+                  "text": "Copy the password",
+                  "action": {
+                    "type": "script",
+                    "src": "scripts/act.sh",
+                    "async": true,
+                    "args": [
+                      "password",
+                      "{data:kind}",
+                      "{data:name}",
+                      "{data:field}"
+                    ]
+                  }
+                },
+                {
+                  "text": "Show the fields",
+                  "action": {
+                    "type": "script",
+                    "src": "scripts/act.sh",
+                    "async": true,
+                    "args": [
+                      "open",
+                      "{data:kind}",
+                      "{data:name}",
+                      "{data:field}"
+                    ]
+                  }
+                },
+                {
+                  "type": "separator"
+                },
+                {
+                  "text": "New secret…",
+                  "action": {
+                    "type": "json",
+                    "src": "components/new_sheet.json"
+                  }
+                },
+                {
+                  "text": "Delete…",
+                  "action": {
+                    "type": "json",
+                    "variables": {
+                      "target": "{data:name}"
+                    },
+                    "src": "components/delete_sheet.json"
+                  }
+                }
+              ]
+            }
+          },
+          "data": {
+            "filter": {
+              "type": "basic",
+              "args": [
+                "title.text",
+                "match"
+              ],
+              "match": "{value:searchField.text}",
+              "matchmode": "wordmatchanyorder"
+            },
+            "src": []
+          }
+        },
+        {
+          "constraints": {
+            "region": "bottom"
+          },
+          "id": "status",
+          "type": "label",
+          "colour": "secondaryLabelColor",
+          "font": {
+            "size": 12
+          },
+          "text": "Waiting for Touch ID"
+        }
+      ]
+    }
+  }
+}

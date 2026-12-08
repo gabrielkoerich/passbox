@@ -194,11 +194,51 @@ jobs:
           zlib.decompress(idat)
           PY
 
+      # Alfred draws the window, so this checks the JSON its scripts print and the package
+      - name: Alfred 6 integration
+        working-directory: integrations/alfred6
+        run: |
+          python3 -c 'import plistlib; plistlib.load(open("info.plist", "rb"))'
+          for f in passbox.alfredui/ui.json passbox.alfredui/components/*.json; do python3 -c 'import json, sys; json.load(open(sys.argv[1]))' "$f"; done
+          export PASSBOX_DIR="$RUNNER_TEMP/alfred" PASSBOX_PASSPHRASE="correct horse battery staple"
+          PASSBOX="$(command -v passbox)"
+          export PASSBOX
+          cd passbox.alfredui
+          ./scripts/names.sh > "$RUNNER_TEMP/names.json"
+          python3 - "$RUNNER_TEMP/names.json" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          rows = d["update"]["ids"]["list"]["data"]["src"]
+          assert sorted(r["name"] for r in rows) == ["db/password", "github/token", "notes/wifi"], rows
+          assert sorted((r["title.text"], r["hint.text"]) for r in rows) == [("password", "db"), ("token", "github"), ("wifi", "notes")], rows
+          assert "db password db password dbpassword" in [r["match"] for r in rows], rows
+          assert d["variables"]["mode"] == "names", d
+          PY
+          PASSBOX=/nonexistent ./scripts/names.sh | grep -q '"passbox ls failed"'
+          # Escape on a secret's fields redraws the names from the variable, and on the names it closes
+          mode=fields names=github/token PASSBOX=/nonexistent ./scripts/names.sh back | grep -q '"name":"github/token"'
+          ./scripts/names.sh back | grep -qx '{"finish":{}}'
+          # A name opens to its field names and no value, and a note to one row that copies it whole
+          ./scripts/act.sh open name github/token "" | python3 -c 'import json, sys; d = json.load(sys.stdin); assert [(r["kind"], r["field"]) for r in d["update"]["ids"]["list"]["data"]["src"]] == [("field", "password")], d'
+          ./scripts/act.sh open name notes/wifi "" | python3 -c 'import json, sys; d = json.load(sys.stdin); assert [r["kind"] for r in d["update"]["ids"]["list"]["data"]["src"]] == ["note"], d'
+          ./scripts/act.sh open "" "" "" | grep -qx '{}'
+          # The new-secret sheet adds a generated password of the set length, and the delete sheet removes it
+          names=$(passbox ls) length=30 ./scripts/edit.sh generate ci/generated > "$RUNNER_TEMP/new.json"
+          python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert "ci/generated" in d["variables"]["names"].split("\n") and d["sheet"] == {"close": "newSheet"}, d' "$RUNNER_TEMP/new.json"
+          passbox exec --stdin ci/generated -- grep -Eqx '[A-Za-z0-9]{30}'
+          names=$(passbox ls) ./scripts/edit.sh generate ci/generated | grep -q '"newStatus"'
+          names=$(passbox ls) ./scripts/edit.sh rm ci/generated | python3 -c 'import json, sys; d = json.load(sys.stdin); assert "ci/generated" not in d["variables"]["names"].split("\n") and d["sheet"] == {"close": "deleteSheet"}, d'
+          ! passbox ls | grep -qx ci/generated
+          cd ..
+          ./build.sh 0.0.0 "$RUNNER_TEMP/passbox-alfred6.alfredworkflow"
+          unzip -Z1 "$RUNNER_TEMP/passbox-alfred6.alfredworkflow" | grep -v '/$' | sort | tr '\n' ' ' | grep -qx 'icon.png info.plist passbox.alfredui/components/delete_sheet.json passbox.alfredui/components/new_sheet.json passbox.alfredui/scripts/act.sh passbox.alfredui/scripts/common.sh passbox.alfredui/scripts/edit.sh passbox.alfredui/scripts/names.sh passbox.alfredui/ui.json '
+
       # GitHub's runner image has shellcheck, act's does not
       - name: Shellcheck the example scripts
         run: |
           command -v shellcheck >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq shellcheck; }
           shellcheck examples/linux-client/*.sh integrations/alfred/*.sh app/*.sh
+          shellcheck -x integrations/alfred6/*.sh integrations/alfred6/passbox.alfredui/scripts/*.sh
 
       # The Linux client needs a Mac and a tailnet to run, so CI checks that the image builds and starts
       # the client built above, which is what the next release ships. Its other layers stay cached
@@ -608,11 +648,13 @@ jobs:
           echo "pushed=true" >> "$GITHUB_OUTPUT"
 
       # releases/latest/download/passbox.alfredworkflow then always installs the newest one
-      - name: Build the Alfred workflow
+      - name: Build the Alfred workflows
         if: needs.version.outputs.skip == 'false'
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: integrations/alfred/build.sh "$VERSION" artifacts/passbox.alfredworkflow
+        run: |
+          integrations/alfred/build.sh "$VERSION" artifacts/passbox.alfredworkflow
+          integrations/alfred6/build.sh "$VERSION" artifacts/passbox-alfred6.alfredworkflow
 
       - name: Create release with the binaries attached
         if: needs.version.outputs.skip == 'false'
@@ -624,7 +666,7 @@ jobs:
         run: |
           ls -l artifacts
           gh release create "$VERSION" --title "$VERSION" --notes "$CHANGELOG" \
-            artifacts/*.tar.gz artifacts/passbox.alfredworkflow
+            artifacts/*.tar.gz artifacts/passbox.alfredworkflow artifacts/passbox-alfred6.alfredworkflow
 
       # The docs describe this release, so they go out after it and are built from its tag
       - name: Publish the docs for this release
