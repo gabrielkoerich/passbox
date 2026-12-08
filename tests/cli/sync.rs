@@ -255,6 +255,8 @@ fn a_host_file_git_brought_in_another_case_is_ignored() {
         let ok = Command::new("git")
             .arg("-C")
             .arg(cli.path())
+            // The developer's own config may sign commits, which would wait here for a fingerprint
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
             .args(args)
             .status()
