@@ -14,7 +14,7 @@ fn fake_tailscale() -> &'static Path {
         let script = dir.path().join("tailscale");
         std::fs::write(
             &script,
-            "#!/bin/sh\ncase \"$1\" in\n  ip) echo 100.64.0.1 ;;\n  whois)\n    case \"$2\" in\n      100.64.0.9) name=iphone ;;\n      100.64.0.1) name=mac ;;\n      *) name=server ;;\n    esac\n    printf 'Machine:\\n  Name:          %s.example.ts.net\\n  ID:            nExampleCNTRL\\nUser:\\n  Name:     me@example.com\\n' \"$name\" ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1\" in\n  ip) echo 100.64.0.1 ;;\n  whois)\n    if [ -e \"$FAKE_WHOIS_DOWN\" ]; then echo 'The Tailscale CLI failed to start: Permission denied' >&2; exit 1; fi\n    case \"$2\" in\n      100.64.0.9) name=iphone ;;\n      100.64.0.1) name=mac ;;\n      *) name=server ;;\n    esac\n    printf 'Machine:\\n  Name:          %s.example.ts.net\\n  ID:            nExampleCNTRL\\nUser:\\n  Name:     me@example.com\\n' \"$name\" ;;\nesac\n",
         )
         .unwrap();
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
@@ -30,6 +30,8 @@ struct Paired {
     bound: Bound,
     port: u16,
     token: String,
+    /// Holds the file whose presence makes the fake `tailscale whois` fail for this broker alone
+    down: tempfile::TempDir,
 }
 
 impl Paired {
@@ -45,9 +47,14 @@ impl Paired {
             fake_tailscale().display(),
             std::env::var("PATH").unwrap()
         );
+        let down = tempfile::tempdir().unwrap();
         let bound = Bound::with_env(vec![
             ("PATH".to_string(), path),
             ("PASSBOX_TEST_TAILNET_PORT".to_string(), port.to_string()),
+            (
+                "FAKE_WHOIS_DOWN".to_string(),
+                down.path().join("down").display().to_string(),
+            ),
         ]);
         std::fs::write(
             bound.cli.path().join("config.toml"),
@@ -58,7 +65,13 @@ impl Paired {
             bound,
             port,
             token: String::new(),
+            down,
         }
+    }
+
+    /// From now on `tailscale whois` fails, as it does for a broker whose user is not an admin
+    fn whois_fails(&self) {
+        std::fs::write(self.down.path().join("down"), "").unwrap();
     }
 
     fn new(timing: &str) -> Self {
@@ -386,6 +399,56 @@ fn an_unanswered_prompt_reaches_the_phone_and_its_answer_releases_the_secret() {
     );
     assert_eq!(count(&log, "demo/one", "released"), 1, "{log}");
     assert_eq!(count(&log, "demo/two", "released"), 1, "{log}");
+}
+
+/* Since Tailscale 1.106.3 the CLI on macOS runs only for the admin group, so a broker under a
+standard user gets no name from `tailscale whois`. The phone that paired while it worked is named
+by the address it paired with, and its bearer is still what admits it. */
+#[test]
+#[cfg_attr(
+    not(feature = "mock-enclave"),
+    ignore = "needs --features mock-enclave"
+)]
+fn a_paired_phone_is_still_served_when_whois_names_no_one() {
+    let paired = Paired::new("delay = 0");
+    paired.whois_fails();
+    let held = paired.bound.hold();
+    let read = paired.read_later("demo/one");
+    let shown = paired.pending();
+
+    // The bearer from an address that never paired stays unnamed, and gets nothing
+    let elsewhere = paired
+        .call_from(
+            "100.64.0.7",
+            &serde_json::json!({
+                "op": "phone", "agent": "", "action": "pending", "token": paired.token,
+            }),
+        )
+        .unwrap_err();
+    assert!(
+        elsewhere.contains("could not name the caller"),
+        "{elsewhere}"
+    );
+
+    // The phone's address without its bearer is not the phone
+    let bare = paired
+        .call_from(
+            PHONE_ADDRESS,
+            &serde_json::json!({
+                "op": "phone", "agent": "", "action": "pending", "token": "",
+            }),
+        )
+        .unwrap_err();
+    assert!(bare.contains("not the phone enrolled"), "{bare}");
+
+    assert_eq!(paired.approve(&shown).unwrap(), "ok");
+    assert_eq!(read.join().unwrap().unwrap(), "value-one");
+
+    // Reading the log takes a fingerprint on the Mac
+    held.release();
+    let log = paired.bound.audit();
+    assert_eq!(count(&log, "<phone>", "approved on phone"), 1, "{log}");
+    assert!(log.contains(PHONE), "{log}");
 }
 
 /* An open app holds one `pending` call open and hears of a request the moment it is shown, and a
