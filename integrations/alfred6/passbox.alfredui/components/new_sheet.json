@@ -1,0 +1,73 @@
+{
+  "sheet": {
+    "id": "newSheet",
+    "root": {
+      "type": "view",
+      "layout": "flex",
+      "padding": 16,
+      "spacing": 8,
+      "rows": 5,
+      "cols": 1,
+      "components": [
+        {
+          "constraints": { "grid": { "row": 0 } },
+          "type": "label",
+          "text": "New secret",
+          "font": { "size": 16 }
+        },
+        {
+          "constraints": { "grid": { "row": 1 } },
+          "id": "newName",
+          "type": "textfield",
+          "placeholder": "namespace/name",
+          "focus": true,
+          "focusring": false,
+          "font": { "size": 18 }
+        },
+        {
+          "constraints": { "grid": { "row": 2 } },
+          "id": "newStatus",
+          "type": "label",
+          "colour": "secondaryLabelColor",
+          "text": "↩ generates a password and copies it   ⌘↩ stores the clipboard"
+        },
+        {
+          "constraints": { "grid": { "row": 3 } },
+          "type": "view",
+          "layout": "inline",
+          "direction": "horizontal",
+          "spacing": 8,
+          "components": [
+            {
+              "type": "button",
+              "text": "Generate and copy",
+              "shortcut": "↩",
+              "events": [{
+                "triggers": "actioned",
+                "action": { "type": "script", "src": "scripts/edit.sh", "async": true, "args": ["generate", "{value:newName.text}"] }
+              }]
+            },
+            {
+              "type": "button",
+              "text": "From clipboard",
+              "shortcut": "⌘↩",
+              "events": [{
+                "triggers": "actioned",
+                "action": { "type": "script", "src": "scripts/edit.sh", "async": true, "args": ["clipboard", "{value:newName.text}"] }
+              }]
+            },
+            {
+              "type": "button",
+              "text": "Cancel",
+              "shortcut": "⎋",
+              "events": [{
+                "triggers": "actioned",
+                "action": { "type": "json", "src": { "sheet": { "close": "newSheet" } } }
+              }]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
