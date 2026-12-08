@@ -211,7 +211,9 @@ fn serve_tailnet(listener: &std::net::TcpListener, shared: &std::sync::Arc<Share
                 IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
                 return;
             };
-            let caller = tailnet::whois(peer).unwrap_or_else(|| format!("{UNNAMED} ({peer})"));
+            let caller = tailnet::whois(peer)
+                .or_else(|| phone::known(&shared.store, peer))
+                .unwrap_or_else(|| format!("{UNNAMED} ({peer})"));
             eprintln!("tailnet request from {caller}");
             // A phone holding `pending` open would otherwise keep the key in memory for good
             match reply(&shared, &mut stream, &caller, None, Origin::Tailnet) {

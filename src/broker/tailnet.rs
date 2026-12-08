@@ -62,6 +62,12 @@ pub(crate) fn whois(peer: std::net::IpAddr) -> Option<String> {
         .output()
         .ok()?;
     if !out.status.success() {
+        // The reason, which is otherwise lost, such as the CLI refusing a user outside the admin group
+        let reason = String::from_utf8_lossy(&out.stderr);
+        eprintln!(
+            "tailscale whois {peer} failed: {}",
+            reason.lines().next().unwrap_or("no output")
+        );
         return None;
     }
     let (name, owner) = parse(&String::from_utf8_lossy(&out.stdout))?;
