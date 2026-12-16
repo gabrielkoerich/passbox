@@ -415,14 +415,7 @@ fn run() -> Result<()> {
         Command::YubikeyAdd { recipient } => yubikey_add(&store, recipient.as_deref())
             .inspect(|()| written(&store, "wrap the store key to a YubiKey")),
         #[cfg(feature = "host")]
-        Command::Phone { action } => match action {
-            PhoneAction::Add => phone_add(&store),
-            PhoneAction::Ls => {
-                phone_ls(&store);
-                Ok(())
-            }
-            PhoneAction::Rm => phone_rm(&store),
-        },
+        Command::Phone { action } => phone(&store, &action),
         Command::Exec {
             envs,
             stdin,
@@ -465,6 +458,18 @@ fn run() -> Result<()> {
         Command::Skill { .. } => unreachable!("handled before the store opens"),
         #[cfg(feature = "host")]
         Command::Broker => broker::serve(store),
+    }
+}
+
+#[cfg(feature = "host")]
+fn phone(store: &Store, action: &PhoneAction) -> Result<()> {
+    match action {
+        PhoneAction::Add => phone_add(store),
+        PhoneAction::Ls => {
+            phone_ls(store);
+            Ok(())
+        }
+        PhoneAction::Rm => phone_rm(store),
     }
 }
 
