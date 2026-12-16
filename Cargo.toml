@@ -14,7 +14,7 @@ include = ["/src/**", "/plugins/**", "/swift/**", "/build.rs", "/README.md", "/S
 [features]
 # The host holds the Enclave, the store and the broker. A client only asks one.
 default = ["host"]
-host = []
+host = ["dep:chacha20poly1305", "dep:hkdf", "dep:toml", "dep:x25519-dalek"]
 # Tests only. Swaps the Secure Enclave helper for src/bin/fake-enclave.rs, and a release build
 # with it does not compile. Never enable it for anything that ships.
 mock-enclave = ["host"]
@@ -90,10 +90,10 @@ enum_glob_use = "allow"                  # use Enum::* inside a function that ma
 age = { version = "0.13.0", features = ["plugin", "cli-common"] }
 anyhow = "1.0.104"
 # The box a phone seals its answer in
-chacha20poly1305 = "0.10.1"
+chacha20poly1305 = { version = "0.10.1", optional = true }
 clap = { version = "4.6.7", features = ["derive"] }
 hex = "0.4.3"
-hkdf = "0.12.4"
+hkdf = { version = "0.12.4", optional = true }
 hmac = "0.12.1"
 libc = "0.2.180"
 rand = "0.10.3"
@@ -105,8 +105,8 @@ sha2 = "0.10.9"
 signature = "3.0.0"
 # Ed25519 and ECDSA. RSA signing needs the `rsa` crate, whose RUSTSEC-2023-0071 timing leak has no fix
 ssh-key = { version = "0.7.0", default-features = false, features = ["std", "ed25519", "p256", "p384", "p521", "encryption", "getrandom"] }
-toml = "0.9.8"
-x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
+toml = { version = "0.9.8", optional = true }
+x25519-dalek = { version = "3.0.0", features = ["static_secrets"], optional = true }
 zeroize = "1.9.0"
 
 [dev-dependencies]
