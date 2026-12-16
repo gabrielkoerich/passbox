@@ -263,6 +263,24 @@ fn param<'a>(request: &'a Request, key: &str) -> Result<&'a str> {
         .with_context(|| format!("the request has no {key}"))
 }
 
+/**
+ * The enrolled phone's name, for a call from the address it enrolled with that `tailscale whois`
+ * could not name. Since 1.106.3 the Tailscale CLI on macOS runs only for the admin group, so a
+ * broker under a standard user never gets a name. The node label ends with the address, which the
+ * PROXY header gives without the CLI. The bearer is still checked, so this names a caller and
+ * admits nothing. What is lost is the control plane's word that the address still belongs to the
+ * same node
+ **/
+pub(super) fn known(store: &Store, peer: std::net::IpAddr) -> Option<String> {
+    let wrap = PhoneWrap::load(store)?;
+    enrolled_from(&wrap.node, peer).then_some(wrap.node)
+}
+
+/// A node label is `name (owner, address)` or `name (address)`, so the address closes it
+fn enrolled_from(node: &str, peer: std::net::IpAddr) -> bool {
+    node.ends_with(&format!(", {peer})")) || node.ends_with(&format!(" ({peer})"))
+}
+
 /// The enrolled phone, when the call comes from its node and carries its bearer. The node is
 /// the half the control plane vouches for, and the bearer is the half a forged header lacks
 fn enrolled(store: &Store, request: &Request, caller: &str) -> Result<PhoneWrap> {
@@ -797,6 +815,31 @@ mod tests {
     fn the_pairing_code_is_the_first_three_bytes_of_the_keys_hash() {
         let key = [&[4u8][..], &[7u8; 64][..]].concat();
         assert_eq!(fingerprint(&key), "EE 5C 83");
+    }
+
+    #[test]
+    fn a_node_is_known_only_from_the_address_it_enrolled_with() {
+        let peer = "100.64.0.7".parse().unwrap();
+        assert!(enrolled_from(
+            "phone (someone@example.com, 100.64.0.7)",
+            peer
+        ));
+        assert!(enrolled_from("phone (100.64.0.7)", peer));
+        // Another address, and one that only ends with the same digits
+        assert!(!enrolled_from(
+            "phone (someone@example.com, 100.64.0.8)",
+            peer
+        ));
+        assert!(!enrolled_from(
+            "phone (someone@example.com, 100.64.0.77)",
+            peer
+        ));
+        assert!(!enrolled_from(
+            "phone (someone@example.com, 1100.64.0.7)",
+            peer
+        ));
+        assert!(!enrolled_from("100.64.0.7", peer));
+        assert!(!enrolled_from("", peer));
     }
 
     #[test]

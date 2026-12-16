@@ -814,6 +814,8 @@ passbox phone ls
 passbox phone rm      # the phone can then open nothing
 ```
 
+On a Mac whose user is not an admin, run `passbox phone add` while elevated: since Tailscale 1.106.3 its CLI runs only for the `admin` group, and enrolling reads the phone's name through it. After that the phone works from a standard account.
+
 Once a phone is enrolled, a Touch ID prompt that goes unanswered for 10 seconds is also shown on the phone, and whichever answers first decides. With the lid closed the phone is asked at once. Face ID opens the store key inside the phone's own Secure Enclave, so a sensor still stands behind every release. The phone reaches the broker over the tailnet, set up as above, and the audit log says which approvals came from it.
 
 ```toml
