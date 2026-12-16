@@ -1,0 +1,55 @@
+{
+  "sheet": {
+    "id": "deleteSheet",
+    "root": {
+      "type": "view",
+      "layout": "flex",
+      "padding": 16,
+      "spacing": 8,
+      "rows": 3,
+      "cols": 1,
+      "components": [
+        {
+          "constraints": { "grid": { "row": 0 } },
+          "type": "label",
+          "text": "Delete {var:target}?",
+          "font": { "size": 16 }
+        },
+        {
+          "constraints": { "grid": { "row": 1 } },
+          "id": "deleteStatus",
+          "type": "label",
+          "colour": "secondaryLabelColor",
+          "text": "Its versions stay in the store, so passbox restore brings it back"
+        },
+        {
+          "constraints": { "grid": { "row": 2 } },
+          "type": "view",
+          "layout": "inline",
+          "direction": "horizontal",
+          "spacing": 8,
+          "components": [
+            {
+              "type": "button",
+              "text": "Delete",
+              "shortcut": "↩",
+              "events": [{
+                "triggers": "actioned",
+                "action": { "type": "script", "src": "scripts/edit.sh", "async": true, "args": ["rm", "{var:target}"] }
+              }]
+            },
+            {
+              "type": "button",
+              "text": "Cancel",
+              "shortcut": "⎋",
+              "events": [{
+                "triggers": "actioned",
+                "action": { "type": "json", "src": { "sheet": { "close": "deleteSheet" } } }
+              }]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
