@@ -476,7 +476,7 @@ mod tests {
     use signature::Verifier;
     use ssh_key::private::{Ed25519Keypair, KeypairData, RsaKeypair, RsaPrivateKey};
     use ssh_key::public::RsaPublicKey;
-    use ssh_key::rand_core::{self, CryptoRng, OsRng, RngCore};
+    use ssh_key::rand_core::{Infallible, TryCryptoRng, TryRng};
     use ssh_key::{Algorithm, EcdsaCurve, Mpint};
 
     /// A fixed seed, so the key is the same on every run and never touches disk
@@ -545,39 +545,33 @@ mod tests {
     /// The bytes an encrypted test key takes for its salt and nonce, the same every run
     struct Fixed;
 
-    impl RngCore for Fixed {
-        fn next_u32(&mut self) -> u32 {
-            7
+    impl TryRng for Fixed {
+        type Error = Infallible;
+
+        fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+            Ok(7)
         }
 
-        fn next_u64(&mut self) -> u64 {
-            7
+        fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+            Ok(7)
         }
 
-        fn fill_bytes(&mut self, dest: &mut [u8]) {
-            dest.fill(7);
-        }
-
-        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
+        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Infallible> {
             dest.fill(7);
             Ok(())
         }
     }
 
-    impl CryptoRng for Fixed {}
+    impl TryCryptoRng for Fixed {}
 
     /// An RSA key in shape only, since this build has no RSA math and nothing here signs with it
     fn rsa_text() -> String {
-        let n = |b: u8| Mpint::from_positive_bytes(&[b; 64]).unwrap();
-        let pair = RsaKeypair {
-            public: RsaPublicKey { e: n(3), n: n(9) },
-            private: RsaPrivateKey {
-                d: n(5),
-                iqmp: n(6),
-                p: n(7),
-                q: n(8),
-            },
-        };
+        let n = |b: u8| Mpint::from_bytes(&[b; 64]).unwrap();
+        let pair = RsaKeypair::new(
+            RsaPublicKey::new(n(3), n(9)).unwrap(),
+            RsaPrivateKey::new(n(5), n(6), n(7), n(8)).unwrap(),
+        )
+        .unwrap();
         PrivateKey::new(KeypairData::Rsa(pair), "old@passbox.dev")
             .unwrap()
             .to_openssh(ssh_key::LineEnding::LF)
@@ -592,7 +586,7 @@ mod tests {
             EcdsaCurve::NistP384,
             EcdsaCurve::NistP521,
         ] {
-            let key = PrivateKey::random(&mut OsRng, Algorithm::Ecdsa { curve }).unwrap();
+            let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ecdsa { curve }).unwrap();
             let text = key.to_openssh(ssh_key::LineEnding::LF).unwrap();
             assert!(parse(&text).is_some(), "{curve:?} is not offered");
             let signed: Signature = signature::Signer::try_sign(&key, b"data").unwrap();
@@ -664,7 +658,7 @@ mod tests {
             parsed.public_key().key_data(),
             key().public_key().key_data()
         );
-        assert_eq!(parsed.comment(), "test@passbox.dev");
+        assert_eq!(parsed.comment().as_str().unwrap(), "test@passbox.dev");
         assert!(decrypt(&text, || Ok("wrong".into())).is_err());
     }
 
@@ -696,7 +690,7 @@ mod tests {
     fn a_key_value_is_recognised_and_anything_else_is_not() {
         let text = key().to_openssh(ssh_key::LineEnding::LF).unwrap();
         let parsed = parse(&text).expect("an ed25519 key");
-        assert_eq!(parsed.comment(), "test@passbox.dev");
+        assert_eq!(parsed.comment().as_str().unwrap(), "test@passbox.dev");
         // `add` trims the trailing newline off a piped value
         assert!(parse(text.trim_end()).is_some());
         assert!(parse("hunter2").is_none());
@@ -814,14 +808,14 @@ mod tests {
     fn a_session_binds_to_an_ecdsa_host_key() {
         let hosts = [
             PrivateKey::random(
-                &mut OsRng,
+                &mut rand::rng(),
                 Algorithm::Ecdsa {
                     curve: EcdsaCurve::NistP384,
                 },
             )
             .unwrap(),
             PrivateKey::random(
-                &mut OsRng,
+                &mut rand::rng(),
                 Algorithm::Ecdsa {
                     curve: EcdsaCurve::NistP521,
                 },

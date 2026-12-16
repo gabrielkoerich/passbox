@@ -2,7 +2,7 @@
 //! compile it, so a client reading its own store refuses a key as the broker does
 
 use anyhow::{Result, bail};
-use ssh_key::rand_core::OsRng;
+use rand::rngs::SysRng;
 use ssh_key::{Algorithm, EcdsaCurve, PrivateKey};
 
 pub(crate) const HEADER: &str = "-----BEGIN OPENSSH PRIVATE KEY-----";
@@ -118,7 +118,7 @@ pub(crate) fn release(name: &str, value: &str, passphrase: &str) -> Result<Strin
         );
     }
 
-    let locked = key.encrypt(&mut OsRng, passphrase)?;
+    let locked = key.encrypt(&mut SysRng, passphrase)?;
     let text = locked.to_openssh(ssh_key::LineEnding::LF)?;
     Ok(text.trim_end_matches('\n').to_string())
 }
