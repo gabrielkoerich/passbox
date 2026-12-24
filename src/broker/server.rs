@@ -2,8 +2,8 @@
 
 use super::audit::{Entry, append_audit_to};
 use super::caller::{
-    ancestry, caller_cwd, local_signer, peer_pid, prompt_agent, remote_agent, signature_context,
-    ssh_requester,
+    Asker, ancestry, caller_cwd, local_signer, peer_pid, prompt_agent, remote_agent,
+    signature_context, ssh_requester,
 };
 use super::phone::{self, PhoneState};
 use super::ssh;
@@ -31,6 +31,9 @@ fn serve_ssh(listener: &UnixListener, shared: &std::sync::Arc<Shared>) {
         let shared = std::sync::Arc::clone(shared);
         std::thread::spawn(move || {
             let pid = peer_pid(&stream);
+            let Ok(asking) = stream.try_clone() else {
+                return;
+            };
             let mut connection = ssh::Connection::default();
             while let Ok(Some(request)) = ssh::read_message(&mut stream) {
                 IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
@@ -59,7 +62,11 @@ fn serve_ssh(listener: &UnixListener, shared: &std::sync::Arc<Shared>) {
                         agent: &agent,
                         caller: &caller,
                     };
-                    shared.broker.lock().expect("broker").sign(key, &asked)
+                    let mut broker = shared.broker.lock().expect("broker");
+                    broker.asker = Asker::of(&asking);
+                    let signed = broker.sign(key, &asked);
+                    broker.asker = None;
+                    signed
                 });
                 LAST_SEEN.store(store::now(), Ordering::Relaxed);
                 IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
@@ -91,7 +98,7 @@ fn token_answer(request: &Request, secret: &Secret) -> (Result<Answer>, &'static
 }
 
 /// True when the request was a phone's `pending` call, which is held open and is not activity
-fn reply<S: std::io::Read + Write>(
+fn reply<S: std::io::Read + Write + std::os::fd::AsFd>(
     shared: &Shared,
     stream: &mut S,
     caller: &str,
@@ -159,11 +166,13 @@ fn reply<S: std::io::Read + Write>(
                         .and(answer)
                 }
                 (None, Some(answer)) => answer.map(Answer::whole),
-                (None, None) => shared
-                    .broker
-                    .lock()
-                    .expect("broker")
-                    .handle(&request, caller, cwd, origin),
+                (None, None) => {
+                    let mut broker = shared.broker.lock().expect("broker");
+                    broker.asker = Asker::of(stream);
+                    let answer = broker.handle(&request, caller, cwd, origin);
+                    broker.asker = None;
+                    answer
+                }
             };
             if poll {
                 IN_FLIGHT.fetch_add(1, Ordering::SeqCst);

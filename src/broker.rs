@@ -206,6 +206,8 @@ struct Broker {
     tokens: Tokens,
     /// The request an enrolled phone can see, shared so the phone reaches it past this lock
     phones: PhoneState,
+    /// Who the request being handled answers to, set for as long as it holds this lock
+    asker: Option<caller::Asker>,
     key_at: u64,
     grants: Vec<Grant>,
     // In memory only, like tokens, so a restart ends every window
@@ -227,6 +229,7 @@ impl Broker {
             key_at: 0,
             tokens,
             phones,
+            asker: None,
             grants: Vec::new(),
             windows: HashMap::new(),
             approved: None,
@@ -276,7 +279,7 @@ impl Broker {
 
     // Touch ID, or the enrolled phone once Touch ID has gone unanswered, whichever answers first
     fn ask(&mut self, reason: &str) -> Result<()> {
-        let (key, phone) = phone::unlock(&self.store, &self.phones, reason)?;
+        let (key, phone) = phone::unlock(&self.store, &self.phones, reason, self.asker.as_ref())?;
         if let Some(node) = phone {
             self.approved_on_phone(&key, &node, reason)?;
         }

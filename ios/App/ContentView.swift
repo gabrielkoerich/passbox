@@ -101,6 +101,9 @@ private struct PairedView: View {
             } else if model.approved {
                 Pill(dot: .green, text: "Approved")
                 caption("\(mac) has what it asked for.")
+            } else if model.ended {
+                Pill(dot: .gray, text: "Request ended")
+                caption("\(mac) is no longer waiting for it.")
             } else if let trouble = model.trouble {
                 Pill(dot: .orange, text: "Not connected to \(mac)")
                 caption(trouble)
@@ -115,6 +118,7 @@ private struct PairedView: View {
         }
         .animation(.default, value: model.request)
         .animation(.default, value: model.approved)
+        .animation(.default, value: model.ended)
     }
 
     private func caption(_ text: String) -> some View {

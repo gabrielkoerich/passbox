@@ -25,12 +25,13 @@ struct PassboxApp: App {
                     Task { await model.askForNotifications() }
                 }
         }
-        // The Mac is asked only while the app is on screen. iOS gives it no way to listen otherwise
+        // The Mac is asked only while the app is on screen. iOS gives it no way to listen otherwise.
+        // Face ID makes the app inactive, not background, and a request can change under it
         .onChange(of: phase) { _, now in
-            if now == .active {
-                model.start()
-            } else {
-                model.stop()
+            switch now {
+            case .active: model.start()
+            case .background: model.stop()
+            default: break
             }
         }
     }

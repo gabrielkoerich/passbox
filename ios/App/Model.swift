@@ -28,6 +28,8 @@ final class Model: ObservableObject {
     @Published private(set) var notificationTrouble: String?
     /// Set for a moment after an approval, so the screen can say so
     @Published private(set) var approved = false
+    /// Set for a moment when the Mac had stopped waiting before the answer reached it
+    @Published private(set) var ended = false
 
     private var watcher: Task<Void, Never>?
     /// The request this phone last answered, which a poll already on its way may still carry
@@ -95,9 +97,13 @@ final class Model: ObservableObject {
         }
     }
 
+    /// The Mac may move on while the app is away, so the next look decides what is on screen
     func stop() {
         watcher?.cancel()
         watcher = nil
+        request = nil
+        trouble = nil
+        lastContact = nil
     }
 
     /// One look at the Mac, held open until the waiting request differs from the one on screen,
@@ -105,6 +111,10 @@ final class Model: ObservableObject {
     private func look(_ client: Client) async {
         do {
             let found = try await client.pending(wait: 25, seen: request?.id)
+            // A reply that lands after the app left the screen would come back as an old request
+            guard !Task.isCancelled else {
+                return
+            }
             lastContact = Date()
             trouble = nil
             if found?.id != request?.id, found == nil || found?.id != answered {
@@ -162,9 +172,6 @@ final class Model: ObservableObject {
         stop()
         Pairing.forget()
         pairing = nil
-        request = nil
-        trouble = nil
-        lastContact = nil
     }
 
     // MARK: Notifications
@@ -211,14 +218,12 @@ final class Model: ObservableObject {
             let key = try await PhoneKey.open(
                 blob: pairing.keyBlob, reason: "Approve the request from \(pairing.mac)")
             try await client(pairing).approve(request, with: key)
-            answered = request.id
-            self.request = nil
-            trouble = nil
+            settled(request)
             approved = true
             try? await Task.sleep(for: .seconds(2))
             approved = false
         } catch {
-            trouble = error.localizedDescription
+            await failed(request, error, client(pairing))
         }
     }
 
@@ -230,11 +235,47 @@ final class Model: ObservableObject {
         defer { busy = false }
         do {
             try await client(pairing).deny(request)
-            answered = request.id
+            settled(request)
+        } catch {
+            await failed(request, error, client(pairing))
+        }
+    }
+
+    /// A newer request may already be on screen, and that one still wants its own answer
+    private func settled(_ request: Pending) {
+        answered = request.id
+        if self.request?.id == request.id {
             self.request = nil
-            trouble = nil
+        }
+        trouble = nil
+    }
+
+    /// Asks the Mac what is waiting now, so a request it dropped does not stay up to be approved
+    /// again. One that still waits keeps its card and shows why the answer failed
+    private func failed(_ request: Pending, _ error: Error, _ client: Client) async {
+        let found: Pending?
+        do {
+            found = try await client.pending()
         } catch {
             trouble = error.localizedDescription
+            return
+        }
+        // Left the screen meanwhile, and coming back asks again
+        guard watcher != nil else {
+            return
+        }
+
+        self.request = found
+        guard found?.id != request.id else {
+            trouble = error.localizedDescription
+            return
+        }
+
+        trouble = nil
+        if found == nil {
+            ended = true
+            try? await Task.sleep(for: .seconds(3))
+            ended = false
         }
     }
 }
