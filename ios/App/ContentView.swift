@@ -98,9 +98,13 @@ private struct PairedView: View {
         VStack(spacing: 14) {
             if let request = model.request {
                 RequestView(request: request, mac: mac)
+                    .id(request.id)
             } else if model.approved {
                 Pill(dot: .green, text: "Approved")
                 caption("\(mac) has what it asked for.")
+            } else if model.ended {
+                Pill(dot: .gray, text: "Request ended")
+                caption("\(mac) is no longer waiting for it.")
             } else if let trouble = model.trouble {
                 Pill(dot: .orange, text: "Not connected to \(mac)")
                 caption(trouble)
@@ -115,6 +119,7 @@ private struct PairedView: View {
         }
         .animation(.default, value: model.request)
         .animation(.default, value: model.approved)
+        .animation(.default, value: model.ended)
     }
 
     private func caption(_ text: String) -> some View {
@@ -130,6 +135,8 @@ private struct RequestView: View {
     @EnvironmentObject private var model: Model
     let request: Pending
     let mac: String
+    /// Off for a second, so a tap meant for the request this one replaced does not land here
+    @State private var ready = false
 
     var body: some View {
         VStack(spacing: 26) {
@@ -158,7 +165,7 @@ private struct RequestView: View {
 
             VStack(spacing: 16) {
                 Button {
-                    Task { await model.approve() }
+                    Task { await model.approve(request) }
                 } label: {
                     Label("Approve", systemImage: "faceid")
                         .font(.title3.weight(.semibold))
@@ -169,12 +176,16 @@ private struct RequestView: View {
                 }
 
                 Button("Deny", role: .destructive) {
-                    Task { await model.deny() }
+                    Task { await model.deny(request) }
                 }
                 .font(.headline)
             }
-            .disabled(model.busy)
-            .opacity(model.busy ? 0.5 : 1)
+            .disabled(model.busy || !ready)
+            .opacity(model.busy || !ready ? 0.5 : 1)
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(1))
+            ready = true
         }
     }
 }

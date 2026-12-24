@@ -488,6 +488,64 @@ fn a_held_pending_call_returns_when_a_request_appears() {
     assert!(bad.contains("not a number of seconds"), "{bad}");
 }
 
+/* A command under `timeout` dies with its prompt open. The next request must reach the phone, not
+wait behind one nobody is left to receive. */
+#[test]
+#[cfg_attr(
+    not(feature = "mock-enclave"),
+    ignore = "needs --features mock-enclave"
+)]
+fn a_caller_that_dies_takes_its_request_off_the_phone() {
+    let paired = Paired::new("delay = 0");
+    let held = paired.bound.hold();
+    let mut dying = paired
+        .bound
+        .cmd()
+        .args(["exec", "--env", "V=demo/one"])
+        .args(PRINT_V)
+        .spawn()
+        .unwrap();
+    let shown = paired.pending();
+    // Waits behind the first prompt, and dies before its own turn
+    let mut queued = paired
+        .bound
+        .cmd()
+        .args(["exec", "--env", "V=demo/one"])
+        .args(PRINT_V)
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let read = paired.read_later("demo/two");
+    for child in [&mut queued, &mut dying] {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    let id = shown["id"].as_str().unwrap();
+    let next = paired
+        .call("pending", "", &[("wait", "10"), ("seen", id)])
+        .unwrap();
+    let next = if next.is_empty() {
+        paired.pending()
+    } else {
+        serde_json::from_str(&next).unwrap()
+    };
+    assert_eq!(
+        next["reason"],
+        "release the password for demo/two to test-agent"
+    );
+    let stale = paired.approve(&shown).unwrap_err();
+    assert!(stale.contains("no longer waiting"), "{stale}");
+    paired.approve(&next).unwrap();
+    assert_eq!(read.join().unwrap().unwrap(), "value-two");
+    // The one that died in the queue never raised a prompt
+    assert_eq!(paired.bound.prompts().len(), 2);
+
+    held.release();
+    let log = paired.bound.audit();
+    assert_eq!(count(&log, "demo/one", "released"), 0, "{log}");
+}
+
 #[test]
 #[cfg_attr(
     not(feature = "mock-enclave"),

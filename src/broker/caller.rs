@@ -222,6 +222,36 @@ fn read_small(path: &std::path::Path) -> Option<String> {
         .flatten()
 }
 
+/// The connection a prompt is answered to, kept beside it so a caller that gave up can be noticed
+#[cfg(feature = "host")]
+pub(super) struct Asker(std::os::fd::OwnedFd);
+
+#[cfg(feature = "host")]
+impl Asker {
+    /// None when the descriptor cannot be copied, which only means nobody checks on the caller
+    pub(super) fn of(stream: &impl std::os::fd::AsFd) -> Option<Self> {
+        stream.as_fd().try_clone_to_owned().ok().map(Asker)
+    }
+
+    /// True once the caller closed its end. Every client holds its side open until the reply comes
+    pub(super) fn gone(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        let mut byte = 0u8;
+        // SAFETY: the buffer is one byte long, and MSG_PEEK leaves anything waiting where it is
+        let read = unsafe {
+            libc::recv(
+                self.0.as_raw_fd(),
+                (&raw mut byte).cast(),
+                1,
+                libc::MSG_PEEK | libc::MSG_DONTWAIT,
+            )
+        };
+        read == 0
+            || (read < 0
+                && std::io::Error::last_os_error().kind() == std::io::ErrorKind::ConnectionReset)
+    }
+}
+
 /// The peer pid comes from the kernel, so the caller cannot fake its own path
 #[cfg(all(feature = "host", target_os = "macos"))]
 pub(super) fn peer_pid(stream: &UnixStream) -> Option<libc::pid_t> {

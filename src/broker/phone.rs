@@ -1,6 +1,7 @@
 //! A phone as a second approver: enrolling it, the request it is shown, and its race with Touch ID.
 
 use super::audit::{Entry, append_audit_to};
+use super::caller::Asker;
 use super::{Broker, Origin, Request, Shared, UNNAMED, clock};
 use crate::crypto::StoreKey;
 use crate::store::{self, Store, write_private};
@@ -27,8 +28,14 @@ const DEFAULT_DELAY_SECS: u64 = 10;
 const DEFAULT_TIMEOUT_SECS: u64 = 60;
 /// The longest `delay` or `timeout` may be, so a stray number in the config cannot overflow a deadline
 const MAX_TIMING_SECS: u64 = 86_400;
+/// How often a waiting prompt checks that whoever asked is still there
+const ASKER_CHECK: Duration = Duration::from_secs(1);
+/// How long the next prompt waits after one whose caller hung up
+const SWAP_PAUSE: Duration = Duration::from_secs(1);
 /// The longest a phone may hold one `pending` call open, so an idle app is one connection in a while
 const MAX_HOLD_SECS: u64 = 30;
+/// Why a prompt ended with nobody left to answer to
+const HUNG_UP: &str = "the caller hung up before an answer";
 /// What the audit log names in place of a secret for a line about the phone itself
 pub(crate) const SUBJECT: &str = "<phone>";
 
@@ -320,7 +327,14 @@ pub(super) fn handle(
         ("test", Origin::Local) => shared.broker.lock().expect("broker").test_phone(),
         ("enroll", Origin::Tailnet) => enroll(shared, request, caller),
         ("pending", Origin::Tailnet) => pending(shared, request, caller),
-        ("answer", Origin::Tailnet) => answer(shared, request, caller),
+        ("answer", Origin::Tailnet) => {
+            let outcome = answer(shared, request, caller);
+            match &outcome {
+                Ok(_) => eprintln!("{} took the answer from {caller}", clock()),
+                Err(e) => eprintln!("{} refused the answer from {caller}: {e:#}", clock()),
+            }
+            outcome
+        }
         ("notify", Origin::Tailnet) => notify(shared, request, caller),
         ("open" | "test", Origin::Tailnet) => bail!("only the Mac itself starts an enrollment"),
         ("enroll" | "pending" | "answer" | "notify", Origin::Local) => {
@@ -541,7 +555,7 @@ fn show(phones: &Phones, phone: &PhoneWrap, reason: &str, answer: Sender<Event>)
  * both then stay open for as long as the prompt would have, which is until someone answers. With
  * no prompt possible the phone is asked at once and has `timeout`, since nothing on screen says a
  * request is hanging. `asked_after` of None is the phone alone, for the round that proves an
- * enrollment
+ * enrollment. A caller that hangs up ends the wait, since nothing would receive the answer
  **/
 fn wait(
     phones: &Phones,
@@ -550,6 +564,7 @@ fn wait(
     (answers, sender): (&Receiver<Event>, Sender<Event>),
     timing: Timing,
     asked_after: Option<Duration>,
+    caller: Option<&Asker>,
 ) -> Result<(StoreKey, Option<String>)> {
     let mut sender = Some(sender);
     let mut ask = |phones: &Phones| {
@@ -566,10 +581,8 @@ fn wait(
     }
 
     loop {
-        let event = match deadline {
-            Some(at) => answers.recv_timeout(at.saturating_duration_since(Instant::now())),
-            None => answers.recv().map_err(|_| RecvTimeoutError::Disconnected),
-        };
+        let left = deadline.map(|at| at.saturating_duration_since(Instant::now()));
+        let event = answers.recv_timeout(left.map_or(ASKER_CHECK, |left| left.min(ASKER_CHECK)));
         match event {
             Ok(Event::Mac(Ok(key))) => return Ok((key, None)),
             Ok(Event::Phone(Ok(key))) => return Ok((key, Some(phone.node.clone()))),
@@ -580,6 +593,8 @@ fn wait(
                 deadline = Some(Instant::now() + timing.timeout);
             }
             Ok(Event::Mac(Err(e)) | Event::Phone(Err(e))) => return Err(e),
+            Err(RecvTimeoutError::Timeout) if caller.is_some_and(Asker::gone) => bail!(HUNG_UP),
+            Err(RecvTimeoutError::Timeout) if deadline.is_none_or(|at| Instant::now() < at) => {}
             Err(RecvTimeoutError::Timeout) if !asked => {
                 ask(phones);
                 asked = true;
@@ -603,7 +618,13 @@ pub(super) fn unlock(
     store: &Store,
     phones: &Phones,
     reason: &str,
+    asker: Option<&Asker>,
 ) -> Result<(StoreKey, Option<String>)> {
+    // It may have hung up while another prompt held the broker's lock
+    if asker.is_some_and(Asker::gone) {
+        bail!(HUNG_UP);
+    }
+
     let Some(phone) = PhoneWrap::approver(store) else {
         return Ok((store.unlock_with_se(reason)?, None));
     };
@@ -631,12 +652,20 @@ pub(super) fn unlock(
         (&answers, sender),
         timing,
         Some(timing.delay),
+        asker,
     );
+    if let Err(e) = &outcome {
+        eprintln!("{} nothing released: {e:#}", clock());
+    }
     // Whichever lost is taken down, so neither a dialog nor a request outlives the decision
     if let Some(prompt) = prompt {
         prompt.cancel();
     }
     withdraw(phones);
+    // A finger already on its way to the dialog that just closed must not land on the next one
+    if asker.is_some_and(Asker::gone) {
+        std::thread::sleep(SWAP_PAUSE);
+    }
     outcome
 }
 
@@ -717,6 +746,7 @@ impl Broker {
             "confirm this phone can approve reads",
             (&answers, sender),
             timing,
+            None,
             None,
         );
         withdraw(&self.phones);
