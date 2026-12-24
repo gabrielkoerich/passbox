@@ -208,15 +208,16 @@ final class Model: ObservableObject {
 
     // MARK: Answering
 
-    func approve() async {
-        guard let pairing, let request, !busy else {
+    /// Takes the request its button was drawn for, so one that replaced it is never approved unread
+    func approve(_ request: Pending) async {
+        guard let pairing, request.id == self.request?.id, !busy else {
             return
         }
         busy = true
         defer { busy = false }
         do {
             let key = try await PhoneKey.open(
-                blob: pairing.keyBlob, reason: "Approve the request from \(pairing.mac)")
+                blob: pairing.keyBlob, reason: "Let \(pairing.mac) \(request.reason)")
             try await client(pairing).approve(request, with: key)
             settled(request)
             approved = true
@@ -227,8 +228,8 @@ final class Model: ObservableObject {
         }
     }
 
-    func deny() async {
-        guard let pairing, let request, !busy else {
+    func deny(_ request: Pending) async {
+        guard let pairing, request.id == self.request?.id, !busy else {
             return
         }
         busy = true

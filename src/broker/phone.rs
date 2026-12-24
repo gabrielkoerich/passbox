@@ -30,6 +30,8 @@ const DEFAULT_TIMEOUT_SECS: u64 = 60;
 const MAX_TIMING_SECS: u64 = 86_400;
 /// How often a waiting prompt checks that whoever asked is still there
 const ASKER_CHECK: Duration = Duration::from_secs(1);
+/// How long the next prompt waits after one whose caller hung up
+const SWAP_PAUSE: Duration = Duration::from_secs(1);
 /// The longest a phone may hold one `pending` call open, so an idle app is one connection in a while
 const MAX_HOLD_SECS: u64 = 30;
 /// Why a prompt ended with nobody left to answer to
@@ -660,6 +662,10 @@ pub(super) fn unlock(
         prompt.cancel();
     }
     withdraw(phones);
+    // A finger already on its way to the dialog that just closed must not land on the next one
+    if asker.is_some_and(Asker::gone) {
+        std::thread::sleep(SWAP_PAUSE);
+    }
     outcome
 }
 
